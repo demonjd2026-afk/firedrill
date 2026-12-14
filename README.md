@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![Tests](https://img.shields.io/badge/tests-17%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-19%20passing-brightgreen.svg)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
@@ -49,9 +49,9 @@ Every tool is a read or a write. Reads pass straight through. For each write:
 | Twin (fork of service state) and the three-world drill | Working |
 | Write-ahead ledger and recovery executor | Working |
 | Fault-injection harness with two baselines | Working |
-| Contracts written by a model through Moss Inference | Not built yet. A hand-written reference provider stands in |
+| Moss Inference client with time-to-first-token measurement | Working |
+| Recovery contracts written by `moss/fastlane-1` | Working, first measurements below |
 | Agent loop, decision history in a Moss index, operator console | Not built yet |
-| Latency measurements on Moss Inference | Not measured yet |
 
 ## Run it
 
@@ -61,6 +61,31 @@ No dependencies beyond Python 3.10+ for the core. `pytest` is needed for the tes
 python -m pytest -q
 python scripts/fault_injection.py --trials 50 --reword 0.4
 ```
+
+The model-backed run needs a Moss project. Put `MOSS_PROJECT_ID` and `MOSS_PROJECT_KEY`
+in a `.env` file at the repo root (it is git-ignored), then:
+
+```bash
+python scripts/contract_spike.py --invoices 12
+```
+
+## Measured on Moss Inference
+
+One run of the full payout (23 writes) on 14 December 2026, with every recovery contract
+written by `moss/fastlane-1` as strict JSON and then executed by the drill. Run from a
+Linux VM on a laptop in India over one kept-alive HTTPS connection.
+
+| Measure | Result |
+| --- | --- |
+| Contracts that passed the drill | 23 of 23, all on the first attempt |
+| Time to first token | p50 97 ms, p90 104 ms, maximum 116 ms |
+| Time to the complete contract | p50 549 ms, p90 794 ms |
+| Drill on the twin | p50 30 ms |
+
+This is a single run of 23 calls, not a benchmark. The prompt tells the model that an
+effect ID is embedded in the write, which makes the email contract easier than it would be
+unprompted. Time to first token is measured client-side from sending the request to the
+first streamed text token, after one warm-up call.
 
 ## Fault-injection results
 

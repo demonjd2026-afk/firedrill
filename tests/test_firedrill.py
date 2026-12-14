@@ -184,3 +184,37 @@ def test_firedrill_has_no_duplicates_and_no_losses_at_any_crash_point():
     rows = [r for r in run_suite(trials_per_cell=6, invoices=SMALL) if r["runtime"] == "firedrill"]
     assert len(rows) == 3
     assert all(r["duplicates"] == 0 and r["missing"] == 0 for r in rows)
+
+
+# --- contracts written by a model ----------------------------------------
+
+class FakeReply:
+    def __init__(self, text):
+        self.text, self.ttft_ms, self.total_ms = text, 1.0, 2.0
+
+
+class FakeClient:
+    def __init__(self, text):
+        self.text = text
+
+    def respond(self, prompt, **kwargs):
+        return FakeReply(self.text)
+
+
+def test_model_provider_turns_name_value_pairs_into_a_contract(world, ledger):
+    from firedrill.model_provider import ModelContractProvider
+    text = ('{"probe": {"tool": "payments.find", "args": [{"name": "reference", '
+            '"value": "$effect_id"}]}, "inverse": {"tool": "payments.reverse", "args": '
+            '[{"name": "reference", "value": "$effect_id"}]}, "note": "by reference"}')
+    gate = Gate(world, ledger, ModelContractProvider(FakeClient(text)))
+    gate.write(TASK, *PAY)
+    assert settled(world) == 1
+    assert ledger.all()[0]["drill"]["reversible"] is True
+
+
+def test_malformed_model_output_never_reaches_a_service(world, ledger):
+    from firedrill.model_provider import ModelContractProvider
+    gate = Gate(world, ledger, ModelContractProvider(FakeClient("I cannot help with that")))
+    with pytest.raises(DrillFailed):
+        gate.write(TASK, *PAY)
+    assert settled(world) == 0
