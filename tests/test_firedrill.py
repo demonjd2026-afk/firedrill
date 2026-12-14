@@ -1,0 +1,186 @@
+import pytest
+
+from firedrill import (DrillFailed, Gate, Ledger, NeedsHuman, SimulatedCrash, World,
+                       mint_effect_id, parse_contract, recover, run_drill)
+from firedrill.contract import WRITE_TOOLS, ContractError
+from firedrill.harness import run_suite, run_trial
+from firedrill.payout import INVOICES, reference_provider, seed_world, write_steps
+
+TASK = "payout-test"
+PAY = ("payments.pay", {"vendor": "Asha Textiles", "invoice": "INV-1", "amount_paise": 5000,
+                        "memo": "first wording"})
+
+
+@pytest.fixture
+def world(tmp_path):
+    w = World(tmp_path / "services")
+    yield w
+    w.close()
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    led = Ledger(tmp_path / "ledger.db")
+    yield led
+    led.close()
+
+
+def settled(world):
+    return world.call("payments.find", {})["count"]
+
+
+# --- effect IDs -----------------------------------------------------------
+
+def test_effect_id_ignores_rewording_but_not_the_business_key():
+    spec = WRITE_TOOLS["payments.pay"]
+    base = mint_effect_id(TASK, spec, PAY[1])
+    assert mint_effect_id(TASK, spec, {**PAY[1], "memo": "reworded"}) == base
+    assert mint_effect_id(TASK, spec, {**PAY[1], "invoice": "INV-2"}) != base
+    assert mint_effect_id("another-task", spec, PAY[1]) != base
+
+
+def test_effect_id_needs_the_business_key():
+    with pytest.raises(ContractError):
+        mint_effect_id(TASK, WRITE_TOOLS["payments.pay"], {"vendor": "Asha Textiles"})
+
+
+# --- the drill ------------------------------------------------------------
+
+def drill(world, tool, args, contract_json):
+    spec = WRITE_TOOLS[tool]
+    effect_id = mint_effect_id(TASK, spec, args)
+    request = {**args, spec.effect_field: effect_id}
+    return run_drill(world, tool, request, parse_contract(contract_json), effect_id)
+
+
+def test_drill_passes_a_sound_payment_contract_and_leaves_the_world_untouched(world):
+    result = drill(world, *PAY, reference_provider(WRITE_TOOLS["payments.pay"], PAY[1], "", None, 1))
+    assert result.passed and result.reversible
+    assert result.worlds == {"never_ran": "absent", "ack_lost": "present", "undone": "restored"}
+    assert settled(world) == 0
+
+
+def test_drill_rejects_a_probe_that_cannot_tell_sent_from_unsent(world):
+    seed_world(world)
+    args = {"recipient": INVOICES[0][3], "subject": "Remittance advice", "body": "paid"}
+    by_content = {"probe": {"tool": "email.search",
+                            "args": {"recipient": args["recipient"], "subject": args["subject"]}}}
+    result = drill(world, "email.send", args, by_content)
+    assert not result.passed
+    assert "cannot tell sent from unsent" in result.reason
+
+
+def test_drill_rejects_a_probe_that_misses_the_effect(world):
+    wrong = {"probe": {"tool": "payments.find", "args": {"reference": "something-else"}}}
+    result = drill(world, *PAY, wrong)
+    assert not result.passed and "cannot find the effect" in result.reason
+
+
+def test_drill_rejects_an_inverse_that_does_not_undo(world):
+    bad = {"probe": {"tool": "payments.find", "args": {"reference": "$effect_id"}},
+           "inverse": {"tool": "payments.reverse", "args": {"reference": "not-this-one"}}}
+    result = drill(world, *PAY, bad)
+    assert not result.passed and "does not restore" in result.reason
+
+
+def test_drill_rejects_a_probe_that_writes(world):
+    bad = {"probe": {"tool": "payments.reverse", "args": {"reference": "$effect_id"}}}
+    assert "read-only" in drill(world, *PAY, bad).reason
+
+
+# --- the gate -------------------------------------------------------------
+
+def test_gate_sends_once_and_replays_a_reworded_retry(world, ledger):
+    gate = Gate(world, ledger, reference_provider)
+    first = gate.write(TASK, *PAY)
+    again = gate.write(TASK, PAY[0], {**PAY[1], "memo": "the model reworded this"})
+    assert again == first
+    assert settled(world) == 1
+    assert [e["kind"] for e in gate.events if e["kind"] in ("sent", "replayed")] == ["sent", "replayed"]
+
+
+def test_gate_revises_the_email_contract_after_a_failed_drill(world, ledger):
+    seed_world(world)
+    gate = Gate(world, ledger, reference_provider)
+    tool, args = write_steps()[1]
+    gate.write(TASK, tool, args)
+    drills = [e for e in gate.events if e["kind"] == "drill"]
+    assert [d["passed"] for d in drills] == [False, True]
+    entry = ledger.all()[0]
+    assert entry["contract"]["probe"]["args"] == {"effect_header": "$effect_id"}
+    assert entry["drill"]["reversible"] is False
+
+
+def test_gate_does_not_send_when_no_contract_passes(world, ledger):
+    def hopeless(spec, args, effect_id, feedback, attempt):
+        return {"probe": {"tool": "payments.find", "args": {"reference": "never-matches"}}}
+
+    gate = Gate(world, ledger, hopeless)
+    with pytest.raises(DrillFailed) as failure:
+        gate.write(TASK, *PAY)
+    assert len(failure.value.reasons) == 3
+    assert settled(world) == 0 and ledger.all() == []
+
+
+def test_gate_holds_irreversible_writes_when_policy_forbids_them(world, ledger):
+    gate = Gate(world, ledger, reference_provider, allow_irreversible=False)
+    with pytest.raises(NeedsHuman):
+        gate.write(TASK, "email.send", {"recipient": "a@b.example", "subject": "Hello", "body": "x"})
+    assert world.call("email.search", {})["count"] == 0
+
+
+# --- crash and recovery ---------------------------------------------------
+
+def crash_at(point):
+    def hook(where, _effect_id):
+        if where == point:
+            raise SimulatedCrash(point)
+    return hook
+
+
+@pytest.mark.parametrize("point, resolution", [
+    ("before_dispatch", "probe found nothing; resent"),
+    ("after_dispatch", "probe found the effect; not resent"),
+])
+def test_recovery_resolves_an_interrupted_payment_exactly_once(world, ledger, point, resolution):
+    gate = Gate(world, ledger, reference_provider, crash_hook=crash_at(point))
+    with pytest.raises(SimulatedCrash):
+        gate.write(TASK, *PAY)
+    assert len(ledger.pending()) == 1
+
+    resolved = recover(world, ledger)
+    assert resolved[0]["state"] == "CONFIRMED" and resolved[0]["resolution"] == resolution
+    assert settled(world) == 1
+    assert ledger.pending() == []
+
+    # The restarted agent retries with new wording and gets the recorded result.
+    Gate(world, ledger, reference_provider).write(TASK, PAY[0], {**PAY[1], "memo": "retry"})
+    assert settled(world) == 1
+
+
+def test_a_retry_that_arrives_before_recovery_ran_resolves_the_entry_itself(world, ledger):
+    gate = Gate(world, ledger, reference_provider, crash_hook=crash_at("after_dispatch"))
+    with pytest.raises(SimulatedCrash):
+        gate.write(TASK, *PAY)
+    Gate(world, ledger, reference_provider).write(TASK, *PAY)
+    assert settled(world) == 1
+
+
+# --- the fault-injection harness -----------------------------------------
+
+SMALL = INVOICES[:3]
+
+
+def test_naive_retry_duplicates_after_a_lost_acknowledgement():
+    assert run_trial("naive", 0, "after_dispatch", False, SMALL).duplicates == 1
+
+
+def test_arg_hash_store_is_defeated_by_a_reworded_retry():
+    assert run_trial("arg_hash", 0, "after_confirm", False, SMALL).duplicates == 0
+    assert run_trial("arg_hash", 0, "after_confirm", True, SMALL).duplicates == 1
+
+
+def test_firedrill_has_no_duplicates_and_no_losses_at_any_crash_point():
+    rows = [r for r in run_suite(trials_per_cell=6, invoices=SMALL) if r["runtime"] == "firedrill"]
+    assert len(rows) == 3
+    assert all(r["duplicates"] == 0 and r["missing"] == 0 for r in rows)
