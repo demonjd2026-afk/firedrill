@@ -37,6 +37,11 @@ class Reply:
     model: str
     usage: dict = field(default_factory=dict)
     reused_connection: bool = False
+    output: list = field(default_factory=list)   # raw output items, incl. function calls
+
+    @property
+    def function_calls(self) -> list[dict]:
+        return [item for item in self.output if item.get("type") == "function_call"]
 
 
 def load_env(path: Path | str = ".env") -> None:
@@ -85,11 +90,19 @@ class MossClient:
 
     # -- requests -----------------------------------------------------------
 
-    def respond(self, prompt: str, *, instructions: str | None = None,
+    def respond(self, prompt: str | list, *, instructions: str | None = None,
                 model: str = FAST_MODEL, schema: dict | None = None,
                 schema_name: str = "output", indexes: list[str] | None = None,
-                max_output_tokens: int | None = None, stream: bool = True) -> Reply:
+                max_output_tokens: int | None = None, stream: bool = True,
+                tools: list[dict] | None = None) -> Reply:
+        """Send one request. prompt is a string or a Responses-style input list.
+
+        The server keeps no conversation state, so a tool-calling loop must send
+        the whole input list each time.
+        """
         body: dict[str, Any] = {"model": model, "input": prompt, "stream": stream}
+        if tools:
+            body["tools"] = tools
         if instructions:
             body["instructions"] = instructions
         if max_output_tokens:
@@ -136,7 +149,8 @@ class MossClient:
                        for item in data.get("output", []) if item.get("type") == "message"
                        for part in item.get("content", []) if part.get("type") == "output_text")
         return Reply(text, None, (time.perf_counter() - started) * 1000,
-                     data.get("model", model), data.get("usage") or {})
+                     data.get("model", model), data.get("usage") or {},
+                     output=data.get("output", []))
 
     @staticmethod
     def _read_stream(response, started: float, model: str) -> Reply:
@@ -144,6 +158,7 @@ class MossClient:
         first: float | None = None
         usage: dict = {}
         final_text: str | None = None
+        output: list = []
         while True:
             raw = response.readline()
             if not raw:
@@ -163,10 +178,14 @@ class MossClient:
                 if first is None:
                     first = time.perf_counter()
                 parts.append(event["delta"])
+            elif kind == "response.function_call_arguments.delta":
+                if first is None:  # the first token of a tool call counts as first token
+                    first = time.perf_counter()
             elif kind == "response.completed":
                 done = event.get("response", {})
                 usage = done.get("usage") or {}
                 model = done.get("model", model)
+                output = done.get("output", [])
                 texts = [part.get("text", "")
                          for item in done.get("output", []) if item.get("type") == "message"
                          for part in item.get("content", [])
@@ -178,4 +197,5 @@ class MossClient:
         response.read()  # drain so the connection can be reused
         text = "".join(parts) if parts else (final_text or "")
         ttft = (first - started) * 1000 if first is not None else None
-        return Reply(text, ttft, (time.perf_counter() - started) * 1000, model, usage)
+        return Reply(text, ttft, (time.perf_counter() - started) * 1000, model, usage,
+                     output=output)

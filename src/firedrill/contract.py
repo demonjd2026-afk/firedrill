@@ -40,15 +40,19 @@ class ToolSpec:
 WRITE_TOOLS: dict[str, ToolSpec] = {
     spec.tool: spec
     for spec in (
-        ToolSpec("payments.pay", ("vendor", "invoice"), "reference"),
+        ToolSpec("payments.pay", ("invoice",), "reference"),
         ToolSpec("email.send", ("recipient", "subject"), "effect_header"),
         ToolSpec("calendar.create", ("title", "day"), "external_id"),
     )
 }
 
 
-def mint_effect_id(task_id: str, spec: ToolSpec, args: dict[str, Any]) -> str:
-    """Derive the effect ID from the task and the business key only.
+def mint_effect_id(task_id: str, spec: ToolSpec, args: dict[str, Any],
+                   scope: str = "") -> str:
+    """Derive the effect ID from the task, an optional scope and the business key.
+
+    The scope is the unit of work the write belongs to (for the payout: the
+    invoice being handled).
 
     Arguments outside the business key (a memo, a reworded body) do not change
     the ID, so a retry that rewords them is still recognised as the same effect.
@@ -56,7 +60,7 @@ def mint_effect_id(task_id: str, spec: ToolSpec, args: dict[str, Any]) -> str:
     missing = [k for k in spec.business_key if k not in args]
     if missing:
         raise ContractError(f"{spec.tool}: missing business key field(s) {missing}")
-    key = json.dumps([task_id, spec.tool, [str(args[k]) for k in spec.business_key]])
+    key = json.dumps([task_id, scope, spec.tool, [str(args[k]) for k in spec.business_key]])
     return "fx_" + hashlib.sha256(key.encode()).hexdigest()[:16]
 
 

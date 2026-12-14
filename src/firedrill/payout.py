@@ -33,9 +33,20 @@ INVOICES = [
 REMITTANCE_SUBJECT = "Remittance advice"
 
 
-def seed_world(world: World) -> None:
-    """Add last month's remittance notes, as a real mailbox would hold."""
-    for vendor, _invoice, _amount, contact, _decision in INVOICES:
+HOLD_OVERRUN = 1.12  # a held invoice bills 12% more than its purchase order approved
+
+
+def seed_world(world: World, invoices: list[tuple] | None = None) -> None:
+    """Load invoices and purchase orders, and last month's remittance notes."""
+    rows = invoices or INVOICES
+    erp_invoices, purchase_orders = [], []
+    for vendor, invoice, amount, contact, decision in rows:
+        po_number = "PO-" + invoice.split("-")[1]
+        approved = amount if decision == "pay" else round(amount / HOLD_OVERRUN)
+        erp_invoices.append((invoice, vendor, amount, po_number, contact))
+        purchase_orders.append((po_number, vendor, approved))
+    world.services["erp"].seed(erp_invoices, purchase_orders)
+    for vendor, _invoice, _amount, contact, _decision in rows:
         world.call("email.send", {
             "recipient": contact,
             "subject": REMITTANCE_SUBJECT,

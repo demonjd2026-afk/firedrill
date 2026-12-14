@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+history = ["moss>=1.22.0"]  # copies the decision history to a Moss index
 
 [tool.setuptools.packages.find]
 where = ["src"]

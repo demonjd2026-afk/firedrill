@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![Tests](https://img.shields.io/badge/tests-19%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-20%20passing-brightgreen.svg)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
@@ -51,7 +51,10 @@ Every tool is a read or a write. Reads pass straight through. For each write:
 | Fault-injection harness with two baselines | Working |
 | Moss Inference client with time-to-first-token measurement | Working |
 | Recovery contracts written by `moss/fastlane-1` | Working, first measurements below |
-| Agent loop, decision history in a Moss index, operator console | Not built yet |
+| Agent loop: the model reads, decides and acts through tools | Working |
+| Decision history in a Moss index, with grounded answers | Working |
+| Real process kill and resume from the command line | Working |
+| Operator console (web) and deployed demo | Not built yet |
 
 ## Run it
 
@@ -62,30 +65,57 @@ python -m pytest -q
 python scripts/fault_injection.py --trials 50 --reword 0.4
 ```
 
-The model-backed run needs a Moss project. Put `MOSS_PROJECT_ID` and `MOSS_PROJECT_KEY`
-in a `.env` file at the repo root (it is git-ignored), then:
+The model-backed runs need a Moss project. Put `MOSS_PROJECT_ID` and `MOSS_PROJECT_KEY`
+in a `.env` file at the repo root (it is git-ignored). The decision history also needs the
+Moss SDK: `pip install "moss>=1.22.0"`.
 
 ```bash
-python scripts/contract_spike.py --invoices 12
+export PYTHONPATH=src
+python -m firedrill reset
+FIREDRILL_CRASH=after_dispatch:5 python -m firedrill run   # killed just after the 5th write is sent
+python -m firedrill status                                 # one ledger entry is left pending
+python -m firedrill run                                    # recovers, then finishes the run
+python -m firedrill ask "Why was invoice INV-2109 held?"
+python scripts/contract_spike.py --invoices 12             # contracts only, no agent loop
 ```
 
 ## Measured on Moss Inference
 
-One run of the full payout (23 writes) on 14 December 2026, with every recovery contract
-written by `moss/fastlane-1` as strict JSON and then executed by the drill. Run from a
-Linux VM on a laptop in India over one kept-alive HTTPS connection.
+All figures are from single runs on 14 December 2026, from a Linux VM on a laptop in India
+over one kept-alive HTTPS connection, with `moss/fastlane-1` for every model call. Time to
+first token is measured client-side, from sending the request to the first streamed token
+of text or of a tool call, after one warm-up call. These are observations, not a benchmark.
+
+**Kill and resume.** The 12-invoice payout was started and the process was killed with
+`os._exit` right after the third payment was sent and before its reply was recorded. The
+restarted run:
+
+- found the payment with the stored probe and did not resend it,
+- had the agent work that invoice again, and returned the recorded result when the agent
+  asked to pay it a second time,
+- finished with 11 payments, 11 remittance emails and 1 follow-up event, none duplicated
+  and none missing (invoice INV-2109 was correctly held: it bills more than its purchase
+  order approved).
 
 | Measure | Result |
 | --- | --- |
-| Contracts that passed the drill | 23 of 23, all on the first attempt |
-| Time to first token | p50 97 ms, p90 104 ms, maximum 116 ms |
-| Time to the complete contract | p50 549 ms, p90 794 ms |
+| Model calls in the resumed run (agent turns plus contracts) | 67 |
+| Time to first token across those calls | p50 147 ms, p90 180 ms, maximum 1,866 ms |
+| Operator questions answered from the Moss index (3 asked) | first token at 116, 119 and 121 ms |
+| Recovery contracts in a contracts-only run | 23 of 23 passed the drill on the first attempt |
+| Time to first token, contract calls | p50 97 ms, p90 104 ms, maximum 116 ms |
+| Time to a complete contract | p50 549 ms, p90 794 ms |
 | Drill on the twin | p50 30 ms |
 
-This is a single run of 23 calls, not a benchmark. The prompt tells the model that an
-effect ID is embedded in the write, which makes the email contract easier than it would be
-unprompted. Time to first token is measured client-side from sending the request to the
-first streamed text token, after one warm-up call.
+Things the numbers above do not show:
+
+- The first grounded call against a newly written index took about 3.5 s. Later calls
+  were fast. The console will need to warm the index before a question is asked.
+- Writing decisions to a Moss index took 4 to 5 s per call, so it runs in the background.
+  Decisions not yet in the index are passed to the model directly.
+- One of the 67 calls took 1.9 s to its first token.
+- The contract prompt tells the model that an effect ID is embedded in the write, which
+  makes the email contract easier than it would be unprompted.
 
 ## Fault-injection results
 
@@ -126,15 +156,23 @@ src/firedrill/
   ledger.py     write-ahead ledger
   gate.py       the gate and the recovery executor
   payout.py     the demo task and the reference contracts
+  moss.py       Moss Inference client with time-to-first-token measurement
+  model_provider.py   recovery contracts written by a model
+  agent.py      the tool-calling agent loop
+  history.py    decision log and its copy in a Moss index
+  __main__.py   command line: reset, run, status, ask
   harness.py    fault injection and the two baseline runtimes
 scripts/fault_injection.py
+scripts/contract_spike.py
 tests/test_firedrill.py
 ```
 
 ## Known limits
 
 - A write that commits late, after the probe has run, can still be duplicated by a resend.
-- The effect ID assumes one effect per business key within a task (one payment per invoice).
+- The effect ID assumes one effect per business key within a unit of work (one payment per
+  invoice). If a retried call changes a key field, such as the title of a calendar event,
+  it is treated as a new effect.
 - The drill is only as good as the twin. For an external system the twin would be the
   provider's test mode, and the two can differ.
 

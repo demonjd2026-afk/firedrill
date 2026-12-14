@@ -213,7 +213,56 @@ class Calendar(Service):
         return [tuple(r.values()) for r in rows]
 
 
+class Erp(Service):
+    """Read-only system of record for invoices and purchase orders."""
+
+    name = "erp"
+    schema = """
+        CREATE TABLE IF NOT EXISTS invoices (
+            invoice TEXT PRIMARY KEY,
+            vendor TEXT NOT NULL,
+            amount_paise INTEGER NOT NULL,
+            po_number TEXT NOT NULL,
+            contact TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS purchase_orders (
+            po_number TEXT PRIMARY KEY,
+            vendor TEXT NOT NULL,
+            approved_amount_paise INTEGER NOT NULL
+        );
+    """
+
+    def __init__(self, path: Path):
+        super().__init__(path)
+        self.reads = {
+            "list_open_invoices": self.list_open_invoices,
+            "get_invoice": self.get_invoice,
+            "get_purchase_order": self.get_purchase_order,
+        }
+
+    def seed(self, invoices: list[tuple], purchase_orders: list[tuple]) -> None:
+        self._db.executemany("INSERT OR REPLACE INTO invoices VALUES (?, ?, ?, ?, ?)", invoices)
+        self._db.executemany("INSERT OR REPLACE INTO purchase_orders VALUES (?, ?, ?)",
+                             purchase_orders)
+
+    def list_open_invoices(self) -> dict:
+        items = self._rows("SELECT invoice, vendor FROM invoices ORDER BY invoice")
+        return {"count": len(items), "items": items}
+
+    def get_invoice(self, invoice: str) -> dict:
+        items = self._rows("SELECT * FROM invoices WHERE invoice = ?", (invoice,))
+        return {"count": len(items), "items": items}
+
+    def get_purchase_order(self, po_number: str) -> dict:
+        items = self._rows("SELECT * FROM purchase_orders WHERE po_number = ?", (po_number,))
+        return {"count": len(items), "items": items}
+
+    def effective_state(self) -> list[tuple]:
+        return []
+
+
 SERVICE_TYPES: dict[str, type[Service]] = {
+    "erp": Erp,
     "payments": Payments,
     "email": Email,
     "calendar": Calendar,

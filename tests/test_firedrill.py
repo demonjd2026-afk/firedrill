@@ -218,3 +218,60 @@ def test_malformed_model_output_never_reaches_a_service(world, ledger):
     with pytest.raises(DrillFailed):
         gate.write(TASK, *PAY)
     assert settled(world) == 0
+
+
+# --- the agent loop -------------------------------------------------------
+
+class ScriptedClient:
+    """Stands in for Moss Inference: plays back a fixed series of replies."""
+
+    def __init__(self, turns):
+        self.turns = list(turns)
+
+    def respond(self, prompt, **kwargs):
+        from firedrill.moss import Reply
+        turn = self.turns.pop(0)
+        if isinstance(turn, str):
+            return Reply(turn, 1.0, 2.0, "fake")
+        import json as _json
+        name, arguments = turn
+        return Reply("", 1.0, 2.0, "fake", output=[{
+            "type": "function_call", "call_id": f"call-{len(self.turns)}", "name": name,
+            "arguments": _json.dumps(arguments)}])
+
+
+def pay_script(memo):
+    return [
+        ("erp_get_invoice", {"invoice": "INV-2101"}),
+        ("erp_get_purchase_order", {"po_number": "PO-2101"}),
+        ("payments_pay", {"vendor": "Asha Textiles", "invoice": "INV-2101",
+                          "amount_paise": 4_850_000, "memo": memo}),
+        "Paid INV-2101: 4850000 is within the approved 4850000.",
+    ]
+
+
+def test_agent_reworks_an_interrupted_invoice_without_paying_twice(world, tmp_path):
+    from firedrill.agent import Agent
+    from firedrill.history import DecisionLog
+    seed_world(world)
+    ledger_path, log = tmp_path / "ledger.db", DecisionLog(tmp_path / "decisions.db")
+
+    first = Ledger(ledger_path)
+    gate = Gate(world, first, reference_provider, crash_hook=crash_at("after_dispatch"))
+    with pytest.raises(SimulatedCrash):
+        Agent(TASK, ScriptedClient(pay_script("first wording")), gate, log).handle("INV-2101")
+    first.close()
+    assert log.subjects_done(TASK) == set()      # the invoice was not checkpointed
+
+    second = Ledger(ledger_path)
+    recover(world, second)
+    agent = Agent(TASK, ScriptedClient(pay_script("worded differently after restart")),
+                  Gate(world, second, reference_provider), log)
+    result = agent.handle("INV-2101")
+    second.close()
+    log.close()
+
+    assert settled(world) == 1
+    assert result.decision.startswith("Paid")
+    assert result.actions[-1].endswith("[replayed]")
+    assert any("PO-2101" in fact for fact in result.evidence)

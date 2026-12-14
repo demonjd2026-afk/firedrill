@@ -1,0 +1,166 @@
+"""Decision history: what the agent decided, why, and on what evidence.
+
+Decisions are written to a local log first, because the local log is what a
+crashed run resumes from. They are then copied to a Moss index so that an
+operator's question can be answered by one grounded Moss Inference call.
+
+Writing to a Moss index takes seconds, so the copy runs in the background and
+never blocks the agent. A question asked before the copy finishes still gets
+the newest decisions: any not yet in the index are added to the prompt.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+from .moss import MossClient, Reply
+
+
+class DecisionLog:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.Lock()
+        self._db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS decisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                synced INTEGER NOT NULL DEFAULT 0,
+                created REAL NOT NULL,
+                UNIQUE (task_id, subject)
+            )
+            """
+        )
+
+    def record(self, task_id: str, subject: str, decision: str, detail: dict) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO decisions (task_id, subject, decision, detail, synced,"
+                " created) VALUES (?, ?, ?, ?, 0, ?)",
+                (task_id, subject, decision, json.dumps(detail), time.time()),
+            )
+
+    def subjects_done(self, task_id: str) -> set[str]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT subject FROM decisions WHERE task_id = ?", (task_id,)).fetchall()
+        return {r["subject"] for r in rows}
+
+    def all(self, task_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM decisions WHERE task_id = ? ORDER BY id", (task_id,)).fetchall()
+        return [{**dict(r), "detail": json.loads(r["detail"])} for r in rows]
+
+    def unsynced(self, task_id: str) -> list[dict]:
+        return [d for d in self.all(task_id) if not d["synced"]]
+
+    def mark_synced(self, ids: list[int]) -> None:
+        with self._lock:
+            self._db.executemany("UPDATE decisions SET synced = 1 WHERE id = ?",
+                                 [(i,) for i in ids])
+
+    def close(self) -> None:
+        self._db.close()
+
+
+def as_document(decision: dict) -> str:
+    """One decision as the text stored in the Moss index."""
+    detail = decision["detail"]
+    lines = [f"Decision {decision['id']} about {decision['subject']}: {decision['decision']}"]
+    for fact in detail.get("evidence", []):
+        lines.append(f"Evidence: {fact}")
+    for action in detail.get("actions", []):
+        lines.append(f"Action taken: {action}")
+    return "\n".join(lines)
+
+
+def index_name(task_id: str) -> str:
+    return "firedrill-" + re.sub(r"[^a-z0-9-]+", "-", task_id.lower()).strip("-")
+
+
+class MossHistory:
+    """Copies the decision log to a Moss index and answers questions from it."""
+
+    def __init__(self, log: DecisionLog, task_id: str, inference: MossClient,
+                 project_id: str, project_key: str):
+        self.log = log
+        self.task_id = task_id
+        self.inference = inference
+        self.index = index_name(task_id)
+        self._credentials = (project_id, project_key)
+        self._thread: threading.Thread | None = None
+        self._sync_lock = threading.Lock()
+        self.last_sync_seconds: float | None = None
+        self.last_error: str | None = None
+
+    # -- copying to the index ----------------------------------------------
+
+    def sync(self) -> int:
+        """Copy unsynced decisions to the index. Returns how many were copied."""
+        with self._sync_lock:
+            pending = self.log.unsynced(self.task_id)
+            if not pending:
+                return 0
+            started = time.perf_counter()
+            try:
+                asyncio.run(self._push(pending))
+            except Exception as exc:  # the index is a copy; never fail the task over it
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                return 0
+            self.log.mark_synced([d["id"] for d in pending])
+            self.last_sync_seconds = time.perf_counter() - started
+            self.last_error = None
+            return len(pending)
+
+    async def _push(self, decisions: list[dict]) -> None:
+        from moss import DocumentInfo, MossClient as MossContext  # optional dependency
+
+        client = MossContext(*self._credentials)
+        docs = [DocumentInfo(id=f"decision-{d['id']}", text=as_document(d)) for d in decisions]
+        existing = {info.name for info in await client.list_indexes()}
+        if self.index in existing:
+            await client.add_docs(self.index, docs)
+        else:
+            await client.create_index(self.index, docs, "moss-minilm")
+
+    def sync_in_background(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self.sync, daemon=True)
+        self._thread.start()
+
+    def wait(self, timeout: float = 60.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    # -- answering -----------------------------------------------------------
+
+    def answer(self, question: str) -> Reply:
+        """Answer from the Moss index, plus any decisions not yet copied to it."""
+        fresh = self.log.unsynced(self.task_id)
+        any_synced = len(fresh) < len(self.log.all(self.task_id))
+        prompt = question
+        if fresh:
+            prompt += "\n\nMost recent decisions, not yet in the index:\n" + "\n\n".join(
+                as_document(d) for d in fresh)
+        return self.inference.respond(
+            prompt,
+            instructions=("You are the operator console of a payables agent. Answer the "
+                          "question in one or two sentences using only the decision history "
+                          "provided. If the history does not cover it, say so."),
+            indexes=[self.index] if any_synced else None,
+            max_output_tokens=120,
+        )

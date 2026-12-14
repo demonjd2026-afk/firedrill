@@ -69,11 +69,11 @@ class Gate:
             raise ServiceError(f"{tool} is a write; use Gate.write")
         return self.world.call(tool, args)
 
-    def write(self, task_id: str, tool: str, args: dict[str, Any]) -> dict:
+    def write(self, task_id: str, tool: str, args: dict[str, Any], scope: str = "") -> dict:
         spec = WRITE_TOOLS.get(tool)
         if spec is None:
             raise ServiceError(f"{tool} is not a registered write tool")
-        effect_id = mint_effect_id(task_id, spec, args)
+        effect_id = mint_effect_id(task_id, spec, args, scope)
 
         existing = self.ledger.get(effect_id)
         if existing is not None:
