@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: firedrill
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: PYTHONPATH=src python -m firedrill.server
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: FIREDRILL_STATE
+        value: /tmp/firedrill-state
+      - key: FIREDRILL_MAX_RUNS
+        value: "40"
+      - key: MOSS_PROJECT_ID
+        sync: false
+      - key: MOSS_PROJECT_KEY
+        sync: false

@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/wdth.css";
+
+/* Ledger paper, exit-sign green, alarm red. */
+@theme {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-paper: #f3f6ef;
+  --color-sheet: #fdfefb;
+  --color-ink: #14211a;
+  --color-ink-soft: #52625a;
+  --color-rule: #d3dccf;
+  --color-rule-soft: #e6ece2;
+  --color-exit: #0b7a4b;
+  --color-exit-deep: #075c38;
+  --color-exit-soft: #e1f0e6;
+  --color-alarm: #c4321a;
+  --color-alarm-soft: #fbe8e3;
+  --color-amber: #9a5f08;
+  --color-amber-soft: #faefd8;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-variation-settings: "wdth" 100;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+.wide {
+  font-variation-settings: "wdth" 122;
+}
+
+.narrow {
+  font-variation-settings: "wdth" 84;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-exit);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

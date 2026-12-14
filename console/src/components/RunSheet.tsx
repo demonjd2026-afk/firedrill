@@ -1,0 +1,184 @@
+import { Fragment } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { PowerOff, ShieldCheck } from "lucide-react";
+import type { Row, Stamp as StampData } from "../lib/derive";
+import { rupees } from "../lib/derive";
+import { cn, Hint, Panel } from "./ui";
+
+const STAMP_STYLE: Record<StampData["kind"], string> = {
+  sent: "text-ink ring-ink/70",
+  replayed: "bg-exit-soft text-exit-deep ring-exit",
+  recovered: "bg-exit-soft text-exit-deep ring-exit",
+};
+
+const STAMP_WORD: Record<StampData["kind"], string> = {
+  sent: "Sent",
+  replayed: "Not resent",
+  recovered: "Recovered",
+};
+
+function stampHint(stamp: StampData): string {
+  if (stamp.kind === "replayed") {
+    return "The agent asked for this again after the restart. The gate recognised it and returned the recorded result instead of sending it.";
+  }
+  if (stamp.kind === "recovered") {
+    return "Resolved from the ledger with the stored check.";
+  }
+  if (stamp.drills.length === 0) {
+    return "Sent. The process died before it could report the drill details.";
+  }
+  const failed = stamp.drills.filter((d) => !d.passed);
+  const last = stamp.drills[stamp.drills.length - 1];
+  const timing = `Drill passed in ${Math.round(last.drill_ms)} ms.`;
+  return failed.length
+    ? `${failed.length} contract${failed.length > 1 ? "s" : ""} failed the drill first (${failed[0].reason}). ${timing}`
+    : `${timing} Sent after the check and the undo were rehearsed on a copy.`;
+}
+
+function Stamp({ stamp }: { stamp: StampData }) {
+  return (
+    <Hint label={stampHint(stamp)}>
+      <motion.span
+        tabIndex={0}
+        initial={{ scale: 1.5, rotate: -7, opacity: 0 }}
+        animate={{ scale: 1, rotate: 0, opacity: 1 }}
+        transition={{ type: "spring", stiffness: 520, damping: 22 }}
+        className={cn(
+          "narrow inline-flex h-6 items-center rounded-sm px-2 text-[13px] font-semibold ring-1",
+          STAMP_STYLE[stamp.kind],
+        )}
+      >
+        {STAMP_WORD[stamp.kind]}
+      </motion.span>
+    </Hint>
+  );
+}
+
+function Stamps({ stamps }: { stamps: StampData[] }) {
+  if (stamps.length === 0) return <span className="text-rule">·</span>;
+  return (
+    <span className="inline-flex flex-wrap gap-1.5">
+      {stamps.map((stamp, i) => (
+        <Stamp key={i} stamp={stamp} />
+      ))}
+    </span>
+  );
+}
+
+const STATUS_WORD: Record<Row["status"], string> = {
+  waiting: "Waiting",
+  working: "Working",
+  interrupted: "Interrupted",
+  paid: "Paid",
+  held: "Held",
+  stopped: "Needs a person",
+};
+
+function Band({ tone, icon, children }: { tone: "alarm" | "exit"; icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <motion.tr
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.35 }}
+      className={tone === "alarm" ? "bg-alarm text-white" : "bg-exit-soft text-exit-deep"}
+    >
+      <td colSpan={6} className="px-5 py-2.5">
+        <div className="flex items-center gap-3 text-[14px] font-semibold">
+          {icon}
+          <span>{children}</span>
+        </div>
+      </td>
+    </motion.tr>
+  );
+}
+
+export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
+  return (
+    <Panel title="Month-end payout run" aside={<span className="tabular">{task}</span>}>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] border-collapse text-left text-[14px]">
+          <thead>
+            <tr className="text-[13px] text-ink-soft">
+              <th className="px-5 py-2.5 font-medium">Invoice</th>
+              <th className="px-3 py-2.5 font-medium">Vendor</th>
+              <th className="px-3 py-2.5 text-right font-medium">Amount</th>
+              <th className="px-3 py-2.5 font-medium">Payment</th>
+              <th className="whitespace-nowrap px-3 py-2.5 font-medium">Remittance email</th>
+              <th className="px-5 py-2.5 font-medium">Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <Fragment key={row.invoice}>
+                <tr
+                  className={cn(
+                    "border-t border-rule-soft align-top [&>td]:py-2.5",
+                    row.status === "working" && "bg-amber-soft/60",
+                  )}
+                >
+                  <td className="tabular whitespace-nowrap px-5 py-3 font-semibold">{row.invoice}</td>
+                  <td className="whitespace-nowrap px-3 py-3">{row.vendor}</td>
+                  <td className="tabular whitespace-nowrap px-3 py-3 text-right">{rupees(row.amountPaise)}</td>
+                  <td className="px-3 py-3">
+                    <Stamps stamps={row.payment} />
+                  </td>
+                  <td className="px-3 py-3">
+                    <Stamps stamps={row.email} />
+                  </td>
+                  <td className="w-[38%] px-5 py-3">
+                    <div
+                      className={cn(
+                        "font-semibold",
+                        row.status === "waiting" && "font-normal text-ink-soft",
+                        row.status === "working" && "text-amber",
+                        row.status === "held" && "text-amber",
+                        (row.status === "stopped" || row.status === "interrupted") && "text-alarm",
+                      )}
+                    >
+                      {STATUS_WORD[row.status]}
+                      {row.followUp.length > 0 && (
+                        <span className="ml-2 font-normal text-ink-soft">follow-up booked</span>
+                      )}
+                    </div>
+                    {row.decision && (
+                      <Hint label={row.decision}>
+                        <p
+                          tabIndex={0}
+                          className="mt-0.5 line-clamp-1 text-[13px] leading-snug text-ink-soft"
+                        >
+                          {row.decision.replace(/^(Paid|Held)\s+\S+\s*/, "")}
+                        </p>
+                      </Hint>
+                    )}
+                  </td>
+                </tr>
+                <AnimatePresence>
+                  {row.killedHere && (
+                    <Band tone="alarm" icon={<PowerOff size={17} aria-hidden />}>
+                      Process killed here. The payment had been sent. Its reply was never recorded.
+                    </Band>
+                  )}
+                  {row.recovery && (
+                    <Band tone="exit" icon={<ShieldCheck size={17} aria-hidden />}>
+                      After restart: {recoveryWords(row.recovery)}
+                    </Band>
+                  )}
+                </AnimatePresence>
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function recoveryWords(resolution: string): string {
+  if (resolution.includes("not resent")) {
+    return "the stored check found this payment in the service. It was not sent again.";
+  }
+  if (resolution.includes("resent")) {
+    return "the stored check found nothing, so the recorded request was sent once.";
+  }
+  return resolution;
+}

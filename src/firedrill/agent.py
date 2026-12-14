@@ -161,12 +161,13 @@ class Agent:
                             if e["kind"] in ("sent", "replayed")
                             or e["kind"].startswith("recovered")), "sent")
                 result.actions.append(f"{tool} {_brief(args)} [{how}]")
-                self.emit("write", {"tool": tool, "args": args, "how": how, "events": events})
+                self.emit("write", {"invoice": result.invoice, "tool": tool, "args": args,
+                                    "how": how, "events": events})
                 return output
             output = self.gate.read(tool, args)
             for item in output.get("items", []):
                 result.evidence.append(f"{tool}: {json.dumps(item)}")
-            self.emit("read", {"tool": tool, "args": args})
+            self.emit("read", {"invoice": result.invoice, "tool": tool, "args": args})
             return output
         except (DrillFailed, NeedsHuman) as exc:
             result.stopped = str(exc)

@@ -10,10 +10,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import statistics
 import sys
+import time
 from collections import Counter
 from functools import partial
 from pathlib import Path
@@ -44,37 +46,81 @@ def cmd_reset(args) -> None:
     print(f"fresh state in {state}")
 
 
+def _event_writer(path: Path | None):
+    """Append one JSON line per event and force it to disk, so that a killed
+    process leaves a complete record up to the moment it died."""
+    def write(kind: str, **data) -> None:
+        if path is None:
+            return
+        with open(path, "a") as handle:
+            handle.write(json.dumps({"t": time.time(), "kind": kind, **data}) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    return write
+
+
 def cmd_run(args) -> None:
     state = _state(args)
     if not (state / "services").exists():
         cmd_reset(args)
+    record = _event_writer(Path(args.events) if args.events else None)
+    kill_flag = Path(args.kill_flag) if args.kill_flag else None
     client = MossClient()
     world, ledger = World(state / "services"), Ledger(state / "ledger.db")
     log = DecisionLog(state / "decisions.db")
     history = MossHistory(log, args.task, client, client.project_id, client.project_key)
+    record("run_started", pid=os.getpid())
 
     resolved = recover(world, ledger)
     for entry in resolved:
         print(f"recovered  {entry['tool']:<16} {entry['effect_id']}  {entry['resolution']}")
+        record("recovered", tool=entry["tool"], effect_id=entry["effect_id"],
+               resolution=entry["resolution"], state=entry["state"],
+               invoice=entry["args"].get("invoice", ""))
 
-    gate = Gate(world, ledger, ModelContractProvider(client, args.model),
-                crash_hook=crash_hook_from_env())
+    env_hook = crash_hook_from_env()
+
+    def crash_hook(where: str, effect_id: str) -> None:
+        if env_hook:
+            env_hook(where, effect_id)
+        if kill_flag and where == "after_dispatch" and kill_flag.exists():
+            entry = ledger.get(effect_id)
+            if entry and entry["tool"] == "payments.pay":
+                kill_flag.unlink(missing_ok=True)
+                record("killed", tool=entry["tool"], effect_id=effect_id,
+                       invoice=entry["args"].get("invoice", ""), point=where)
+                os._exit(137)  # no cleanup, no reply recorded: the process is gone
+
+    provider = ModelContractProvider(client, args.model)
+    gate = Gate(world, ledger, provider, crash_hook=crash_hook)
+    seen = {"contracts": 0}
 
     def show(kind: str, data: dict) -> None:
         if kind == "write":
+            for call in provider.log[seen["contracts"]:]:
+                record("model_call", invoice=data["invoice"], purpose="contract",
+                       ttft_ms=call["ttft_ms"], total_ms=call["total_ms"])
+            seen["contracts"] = len(provider.log)
             drills = [e for e in data["events"] if e["kind"] == "drill"]
             note = f"drills {len(drills)}" if drills else "no drill needed"
             print(f"  write    {data['tool']:<16} {data['how']:<10} {note}")
         elif kind == "invoice_done":
             print(f"{data['invoice']}  {data['decision']}")
+        if kind == "model_call":
+            data = {**data, "purpose": "agent"}
+        record(kind, **data)
+
+    def after_invoice(_result) -> None:
+        history.sync_in_background()
 
     agent = Agent(args.task, client, gate, log, args.model, listener=show)
     client.respond("Reply with the single word: ready", max_output_tokens=5)  # warm up
     client.calls.clear()
-    results = agent.run(on_invoice_done=lambda _r: history.sync_in_background(),
-                        limit=args.limit)
+    results = agent.run(on_invoice_done=after_invoice, limit=args.limit)
     history.wait()
-    history.sync()
+    copied = history.sync()
+    record("history_synced", copied=copied, seconds=history.last_sync_seconds,
+           error=history.last_error)
 
     ttfts = [c.ttft_ms for c in client.calls if c.ttft_ms is not None]
     print()
@@ -86,6 +132,7 @@ def cmd_run(args) -> None:
               f"p90 {ordered[int(0.9 * (len(ordered) - 1))]:.0f}   max {max(ttfts):.0f}")
     if history.last_error:
         print(f"history copy failed   {history.last_error}")
+    record("run_finished", handled=len(results))
     for obj in (ledger, log, world):
         obj.close()
     client.close()
@@ -133,6 +180,9 @@ def main(argv: list[str] | None = None) -> None:
     run = sub.add_parser("run")
     run.add_argument("--model", default=FAST_MODEL)
     run.add_argument("--limit", type=int, help="handle at most this many invoices")
+    run.add_argument("--events", help="append run events to this JSON-lines file")
+    run.add_argument("--kill-flag", help="if this file exists, exit right after the next "
+                                         "payment is sent")
     run.set_defaults(fn=cmd_run)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     ask = sub.add_parser("ask")

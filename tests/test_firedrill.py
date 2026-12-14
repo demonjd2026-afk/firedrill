@@ -275,3 +275,31 @@ def test_agent_reworks_an_interrupted_invoice_without_paying_twice(world, tmp_pa
     assert result.decision.startswith("Paid")
     assert result.actions[-1].endswith("[replayed]")
     assert any("PO-2101" in fact for fact in result.evidence)
+
+
+# --- the console server ---------------------------------------------------
+
+def test_console_snapshot_reports_service_records_and_the_ledger(tmp_path):
+    from firedrill.server import Console
+    state = tmp_path / "state"
+    w = World(state / "services")
+    seed_world(w)
+    led = Ledger(state / "ledger.db")
+    Gate(w, led, reference_provider).write(TASK, *PAY)
+    led.close()
+    w.close()
+
+    snapshot = Console(state).snapshot()
+    assert snapshot["counts"]["payments"] == 1
+    assert snapshot["counts"]["paid_twice"] == []
+    assert snapshot["counts"]["emails"] == 0          # seeded notes are not counted
+    assert [e["state"] for e in snapshot["ledger"]] == ["CONFIRMED"]
+    assert len(snapshot["invoices"]) == 12
+    assert snapshot["worker"]["status"] == "idle"
+
+
+def test_console_refuses_to_kill_or_answer_when_nothing_is_running(tmp_path):
+    from firedrill.server import Console
+    console = Console(tmp_path / "state")
+    assert console.arm_kill()["ok"] is False
+    assert console.ask("   ")["ok"] is False

@@ -1,0 +1,3 @@
+# The core and the console server need only the Python standard library.
+# The Moss SDK copies the decision history to a Moss index.
+moss>=1.22.0

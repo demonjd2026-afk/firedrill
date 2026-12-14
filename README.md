@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![Tests](https://img.shields.io/badge/tests-20%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-22%20passing-brightgreen.svg)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
@@ -41,6 +41,31 @@ Every tool is a read or a write. Reads pass straight through. For each write:
    running its stored probe. Present: confirm. Absent: resend the stored request.
    Anything else goes to a person.
 
+## The console
+
+A web console runs the payout, lets you kill the agent mid-payment and shows what the
+services recorded afterwards.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+PYTHONPATH=src python -m firedrill.server      # http://localhost:8787
+```
+
+- **Start the run.** The agent runs as its own operating-system process.
+- **Pull the plug.** The process exits, with no cleanup, the moment its next payment has
+  been sent and before the reply is recorded.
+- **Restart the agent.** Recovery runs from the ledger, then the agent carries on.
+- **Ask the agent why.** Answers come from the decision history in a Moss index, with the
+  measured time to first token shown beside each one.
+
+The console is React 19 with TypeScript, Vite, Tailwind CSS 4, Radix UI, Motion and
+TanStack Query. The built files are committed under `src/firedrill/web`, so the server needs
+no Node.js. To change the console: `cd console && npm install && npm run build`.
+
+The Python server uses only the standard library and keeps the Moss key on the server.
+`render.yaml` describes a hosted deployment.
+
 ## Status
 
 | Part | State |
@@ -54,7 +79,8 @@ Every tool is a read or a write. Reads pass straight through. For each write:
 | Agent loop: the model reads, decides and acts through tools | Working |
 | Decision history in a Moss index, with grounded answers | Working |
 | Real process kill and resume from the command line | Working |
-| Operator console (web) and deployed demo | Not built yet |
+| Operator console (web), with a real kill switch | Working |
+| Hosted demo link | Not deployed yet |
 
 ## Run it
 
@@ -101,6 +127,8 @@ restarted run:
 | --- | --- |
 | Model calls in the resumed run (agent turns plus contracts) | 67 |
 | Time to first token across those calls | p50 147 ms, p90 180 ms, maximum 1,866 ms |
+| The same kill and restart driven through the console: model calls | 84, of which 82 under 200 ms |
+| Time to first token in that console run | p50 147 ms, p90 176 ms, maximum 1,970 ms |
 | Operator questions answered from the Moss index (3 asked) | first token at 116, 119 and 121 ms |
 | Recovery contracts in a contracts-only run | 23 of 23 passed the drill on the first attempt |
 | Time to first token, contract calls | p50 97 ms, p90 104 ms, maximum 116 ms |
@@ -161,6 +189,9 @@ src/firedrill/
   agent.py      the tool-calling agent loop
   history.py    decision log and its copy in a Moss index
   __main__.py   command line: reset, run, status, ask
+  server.py     console server and JSON API
+  web/          the built console
+console/        console source (React, TypeScript)
   harness.py    fault injection and the two baseline runtimes
 scripts/fault_injection.py
 scripts/contract_spike.py
