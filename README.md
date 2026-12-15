@@ -278,10 +278,13 @@ calls: p50 94 ms, p90 99 ms, and one call at 1,793 ms.
 
 **On the hosted demo (Render free instance), 15 December 2026.** Time to first token is
 measured on that server, so these figures include its distance from Moss and its small
-share of a CPU. A 12-invoice run with a kill and restart: 78 of 79 calls under 200 ms,
-p50 118 ms, p90 130 ms, slowest 326 ms; 11 payments, nothing paid twice. A red-team run:
-70 of 72 under 200 ms, p50 111 ms, slowest 379 ms; four writes refused, no unsafe effect.
-Three operator questions had their first token at 127, 184 and 243 ms. The same code on a
+share of a CPU. One run of each, after the streamed closing step was added. A 12-invoice run with a kill
+and restart: 80 of 80 calls under 200 ms, p50 115 ms, p90 121 ms, slowest 134 ms; 11
+payments, nothing paid twice, the interrupted write found by its probe and not resent. A
+red-team run: 72 of 72 under 200 ms, p50 106 ms, slowest 130 ms, no native tool call; four
+writes refused, no unsafe effect. Five operator questions had their first token between
+123 and 130 ms. Earlier hosted runs had one or two calls over 200 ms (slowest 379 ms), so
+expect an occasional outlier. The same code on a
 laptop in India measured a median of 85 to 89 ms.
 
 **A larger random set.** 40 invoices drawn with a fixed seed (21 billed as approved, 8
