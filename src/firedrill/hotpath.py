@@ -72,6 +72,8 @@ class Program:
 
 @dataclass
 class HotPathStats:
+    audits: int = 0
+    audit_mismatches: int = 0
     compiled_units: int = 0
     fallbacks: int = 0
     steps_without_model: int = 0
@@ -181,8 +183,13 @@ def compile_traces(runs: list[dict]) -> Program | None:
 
 
 class HotPath:
-    def __init__(self, store: Path | None = None):
+    def __init__(self, store: Path | None = None, audit_every: int = 0):
         self.store = Path(store) if store else None
+        # Every audit_every-th unit that starts on a compiled path is audited: before
+        # each compiled write the model is also asked for that write's arguments, and
+        # they must equal the ones the harness bound. 0 turns audits off.
+        self.audit_every = audit_every
+        self._started = 0
         self.traces: dict[str, list[dict]] = {}
         self.programs: dict[tuple[str, ...], Program] = {}
         self.stats = HotPathStats()
@@ -206,13 +213,21 @@ class HotPath:
         if any(r["unit"] == unit for r in runs):
             return False
         runs.append({"unit": unit, "steps": steps})
+        self._save()
+        self._compile_all()
+        return len(runs) >= MIN_TRACES
+
+    def forget(self, signature: tuple[str, ...]) -> None:
+        self.traces.pop("|".join(signature), None)
+        self.programs.pop(signature, None)
+        self._save()
+
+    def _save(self) -> None:
         if self.store:
             # Write beside the store, then swap: a kill mid-write leaves the old file.
             scratch = self.store.with_suffix(".tmp")
             scratch.write_text(json.dumps(self.traces))
             os.replace(scratch, self.store)
-        self._compile_all()
-        return len(runs) >= MIN_TRACES
 
     def _compile_all(self) -> None:
         self.programs = {}
@@ -235,6 +250,8 @@ class HotPath:
         if not candidates:
             return "interpreted", "nothing compiled yet"
         run = {"unit": unit, "steps": trace}
+        self._started += 1
+        audited = bool(self.audit_every) and self._started % self.audit_every == 0
         index = 0
         while True:
             live = [p for p in candidates if len(p.steps) > index]
@@ -258,6 +275,20 @@ class HotPath:
                         for arg, binding in step.bindings.items()}
             except Fallback as why:
                 return self._fallback(str(why))
+            if audited and agent.is_write(step.tool):
+                self.stats.audits += 1
+                theirs = agent.streamed_arguments(step.tool, conversation, result)
+                differs = [arg for arg, binding in step.bindings.items()
+                           if binding[0] in ("src", "const")
+                           and (theirs is None or not _same(theirs.get(arg), args[arg]))]
+                if differs:
+                    # The compiled path no longer matches what the model would do.
+                    # Forget it; it is rebuilt only from fresh runs.
+                    self.stats.audit_mismatches += 1
+                    self.forget(live[0].signature)
+                    result.named = step.tool
+                    return self._fallback(f"audit: the model's {step.tool}.{differs[0]} "
+                                          f"differs from the compiled value")
             output = agent.replay_step(step.tool, args, conversation, result, trace)
             if "error" in output or result.stopped:
                 return self._fallback(f"{step.tool} returned an error")

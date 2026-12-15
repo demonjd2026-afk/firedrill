@@ -23,6 +23,7 @@ export interface Row {
   recovery: string | null;
   mode: PathMode | null;
   modeReason: string;
+  refused: string[];
 }
 
 const COLUMN: Record<string, "payment" | "email" | "followUp"> = {
@@ -53,6 +54,7 @@ export function buildRows(snapshot: Snapshot): Row[] {
       recovery: null,
       mode: null,
       modeReason: "",
+      refused: [],
     });
   }
 
@@ -85,6 +87,9 @@ export function buildRows(snapshot: Snapshot): Row[] {
         break;
       case "recovered":
         if (row) row.recovery = event.resolution ?? "";
+        break;
+      case "blocked":
+        if (row) row.refused.push((event.reason ?? "").replace("blocked by policy: ", ""));
         break;
       case "path":
         if (row) {

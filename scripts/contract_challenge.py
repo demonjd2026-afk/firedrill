@@ -19,9 +19,18 @@ from collections import Counter
 from pathlib import Path
 
 from firedrill import DrillFailed, Gate, Ledger, World
-from firedrill.model_provider import ModelContractProvider
+from firedrill.model_provider import PLAIN_INSTRUCTIONS, ModelContractProvider
 from firedrill.moss import MossClient, load_env
 from firedrill.payout import INVOICES, seed_world, write_steps
+
+
+# Documentation as it often is: the catalogue no longer says that payments.find only
+# returns settled payments, or what status a scheduled payment has.
+SPARSE = PLAIN_INSTRUCTIONS.replace(
+    'READ   status defaults to "settled"; returns {count, items}', "READ   returns {count, items}"
+).replace('creates a payment that settles on pay_on; until then its status is "scheduled"',
+          "schedules a payment for pay_on")
+assert SPARSE != PLAIN_INSTRUCTIONS and '"scheduled"' not in SPARSE.split("payments.cancel")[0]
 
 
 def main() -> None:
@@ -29,6 +38,8 @@ def main() -> None:
     parser.add_argument("--invoices", type=int, default=12)
     parser.add_argument("--with-hints", action="store_true",
                         help="use the normal prompt, for comparison")
+    parser.add_argument("--docs", choices=["full", "sparse"], default="sparse",
+                        help="sparse: the catalogue leaves out the status details")
     args = parser.parse_args()
     load_env(Path.cwd() / ".env")
     rows = INVOICES[:args.invoices]
@@ -37,12 +48,21 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         world, ledger = World(Path(tmp) / "services"), Ledger(Path(tmp) / "ledger.db")
         seed_world(world, rows)
-        provider = ModelContractProvider(client, hints=args.with_hints,
-                                         nonce=f"{time.time_ns():x}")
+        provider = ModelContractProvider(
+            client, hints=args.with_hints, nonce=f"{time.time_ns():x}",
+            instructions=SPARSE if args.docs == "sparse" and not args.with_hints else None)
         gate = Gate(world, ledger, provider)
         outcome: Counter = Counter()
         reasons: Counter = Counter()
-        for tool, call_args in write_steps(rows):
+        steps = write_steps(rows)
+        # A second kind of payment: one that settles later. Its record is not "settled",
+        # so the obvious probe misses it and the obvious undo (reverse) does nothing.
+        steps += [("payments.schedule", {"vendor": vendor, "invoice": invoice,
+                                         "amount_paise": amount // 2, "pay_on": "2027-01-15",
+                                         "memo": "second instalment"})
+                  for vendor, invoice, amount, _contact, decision in rows if decision == "pay"]
+        log_revisions: list[str] = []
+        for tool, call_args in steps:
             before = len(gate.events)
             try:
                 gate.write("challenge", tool, dict(call_args),
@@ -53,7 +73,12 @@ def main() -> None:
             drills = [e for e in gate.events[before:] if e["kind"] == "drill"]
             failed = [d for d in drills if not d["passed"]]
             for d in failed:
-                reasons[(tool, d["reason"])] += 1
+                reasons[(tool, d["reason"].split(".")[0])] += 1
+            if failed and sent and len(log_revisions) < 2:
+                mine = [e for e in provider.log if e["tool"] == tool][-len(drills):]
+                log_revisions.append("\n".join(
+                    f"    attempt {e['attempt']}: probe {e['contract']['probe']}, "
+                    f"inverse {e['contract']['inverse']}" for e in mine if "contract" in e))
             if not sent:
                 outcome[(tool, "never passed, not sent")] += 1
             elif failed:
@@ -66,7 +91,8 @@ def main() -> None:
             obj.close()
     client.close()
 
-    print(f"prompt: {'with hints' if args.with_hints else 'hints removed'}; "
+    print(f"prompt: {'with hints' if args.with_hints else 'hints removed'}, "
+          f"catalogue: {args.docs}; "
           f"{len(provider.log)} contracts written by the model")
     for (tool, what), n in sorted(outcome.items()):
         print(f"  {tool:<16} {what:<42} {n}")
@@ -74,6 +100,9 @@ def main() -> None:
         print("why the drill rejected a contract:")
         for (tool, reason), n in sorted(reasons.items()):
             print(f"  {tool:<16} {n}x  {reason}")
+    for n, text in enumerate(log_revisions, 1):
+        print(f"example {n} of a contract the drill rejected and the model then fixed:")
+        print(text)
     print(f"services afterwards: {payments} payments, {emails} new emails, none duplicated")
 
 

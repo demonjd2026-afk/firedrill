@@ -93,7 +93,8 @@ Listener = Callable[[str, dict], None]
 class Agent:
     def __init__(self, task_id: str, client: MossClient, gate: Gate, log: DecisionLog,
                  model: str = FAST_MODEL, listener: Listener | None = None,
-                 hotpath: HotPath | None = None, nonce: str | None = None):
+                 hotpath: HotPath | None = None, nonce: str | None = None,
+                 instructions: str | None = None):
         self.task_id = task_id
         self.client = client
         self.gate = gate
@@ -104,7 +105,7 @@ class Agent:
         # Moss returns a stored reply for a request it has seen before. A value
         # unique to this process keeps every measured call a real generation.
         self.nonce = secrets.token_hex(4) if nonce is None else nonce
-        self.instructions = INSTRUCTIONS + (
+        self.instructions = (instructions or INSTRUCTIONS) + (
             f"\n\n(Internal trace id {self.nonce}. Never mention or use it.)"
             if self.nonce else "")
 
@@ -199,9 +200,19 @@ class Agent:
         Returns False when the model names no tool or the arguments do not fit the
         tool's schema; the caller then uses native tool calling."""
         name, result.named = result.named or self.name_next_tool(conversation, result), ""
+        args = self.streamed_arguments(name, conversation, result)
+        if args is None:
+            return False
+        self.replay_step(name, args, conversation, result, trace, by_model=True)
+        return True
+
+    def streamed_arguments(self, name: str, conversation: list[dict],
+                           result: InvoiceResult) -> dict | None:
+        """The model's arguments for one tool call, as streamed JSON checked against the
+        tool's schema. None if the tool is unknown or the text does not fit."""
         spec = next((t for t in TOOLS if t["name"] == name), None)
         if spec is None:
-            return False
+            return None
         properties = spec["parameters"]["properties"]
         reply = self._ask(
             self._aside(conversation, ARGS_PROMPT.format(tool=name, keys=", ".join(properties))),
@@ -210,13 +221,12 @@ class Agent:
             text = reply.text.strip()
             args = json.loads(text[text.index("{"):text.rindex("}") + 1])
         except ValueError:
-            return False
+            return None
         kinds = {"string": str, "integer": int}
         if set(args) != set(properties) or any(
                 type(args[k]) is not kinds[v["type"]] for k, v in properties.items()):
-            return False
-        self.replay_step(name, args, conversation, result, trace, by_model=True)
-        return True
+            return None
+        return args
 
     def _with_tools(self) -> str:
         return self.instructions + "\n\nTools:\n" + TOOL_LIST

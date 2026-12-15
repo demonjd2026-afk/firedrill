@@ -38,6 +38,7 @@ def run_drill(world: World, tool: str, args: dict[str, Any], contract: Contract,
             return probe_says_present(contract.probe, twin.call(contract.probe.tool, probe_args))
 
         baseline = world.effective_state()
+        before = _snapshot(world, tool)
 
         never_ran = world.fork(scratch / "never_ran")
         twins.append(never_ran)
@@ -52,7 +53,9 @@ def run_drill(world: World, tool: str, args: dict[str, Any], contract: Contract,
         ack_lost.call(tool, args)  # response deliberately discarded
         if not probe(ack_lost):
             result.worlds["ack_lost"] = "probe said absent"
-            return _fail(result, "probe cannot find the effect after the action ran", started)
+            return _fail(result, "probe cannot find the effect after the action ran."
+                         + _evidence("The action created or changed on the twin",
+                                     before, _snapshot(ack_lost, tool)), started)
         result.worlds["ack_lost"] = "present"
 
         if contract.inverse is None:
@@ -67,7 +70,10 @@ def run_drill(world: World, tool: str, args: dict[str, Any], contract: Contract,
             undone.call(contract.inverse.tool, bind(contract.inverse.args, effect_id))
             if undone.effective_state() != baseline:
                 result.worlds["undone"] = "state differs from start"
-                return _fail(result, "inverse does not restore the starting state", started)
+                return _fail(result, "inverse does not restore the starting state."
+                             + _evidence("After the action and the inverse, the twin still "
+                                         "differs from the start in",
+                                         before, _snapshot(undone, tool)), started)
             if probe(undone):
                 result.worlds["undone"] = "probe still said present"
                 return _fail(result, "probe still reports the effect after it was undone",
@@ -91,3 +97,18 @@ def _fail(result: DrillResult, reason: str, started: float) -> DrillResult:
     result.reason = reason
     result.millis = (time.perf_counter() - started) * 1000
     return result
+
+
+def _snapshot(world: World, tool: str) -> dict[str, dict]:
+    service = world.services.get(tool.split(".", 1)[0])
+    return service.snapshot() if service is not None else {}
+
+
+def _evidence(label: str, before: dict[str, dict], after: dict[str, dict]) -> str:
+    """What the twin shows, for the model that has to revise the contract. Records only:
+    the drill observed them, nothing here is guessed."""
+    changed = [row for key, row in after.items() if before.get(key) != row][:3]
+    if not changed:
+        return ""
+    import json
+    return f" {label}: {json.dumps(changed)[:600]}"

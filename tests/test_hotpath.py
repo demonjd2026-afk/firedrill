@@ -83,7 +83,7 @@ class PolicyClient:
 
 
 def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_provider,
-        guarded=False):
+        guarded=False, audit_every=0):
     """Run the payout. crash=(point, n) kills the run at the n-th time the gate reaches
     that point; a second agent then recovers and finishes, as a restarted process would."""
     world = World(tmp_path / name / "services")
@@ -104,7 +104,7 @@ def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_pr
                 raise SimulatedCrash()
 
     ledger = Ledger(ledger_path)
-    hotpath = HotPath(store) if hot else None
+    hotpath = HotPath(store, audit_every=audit_every) if hot else None
     policy = payout_policy(world) if guarded else None
     agent = Agent(TASK, client, Gate(world, ledger, provider, crash_hook=hook, policy=policy),
                   log, hotpath=hotpath)
@@ -114,7 +114,7 @@ def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_pr
         ledger.close()
         ledger = Ledger(ledger_path)
         recover(world, ledger)
-        hotpath = HotPath(store) if hot else None
+        hotpath = HotPath(store, audit_every=audit_every) if hot else None
         agent = Agent(TASK, client, Gate(world, ledger, provider, policy=policy), log,
                       hotpath=hotpath)
         results = agent.run()
@@ -300,3 +300,36 @@ def test_each_rule_of_the_payout_policy(tmp_path):
     assert check("email.send", {"recipient": "ap@asha.example"}, "INV-1") is None
     assert check("calendar.create", {"title": "t", "day": "2027-01-05"}, "INV-1") is None
     world.close()
+
+
+# --- audits of the compiled path ---------------------------------------------
+
+class RuleChanges(PolicyClient):
+    """From its 25th call on, this model pays through a clearing account: a new rule
+    that changes an argument the compiled path had bound to the invoice's vendor."""
+
+    def _next(self, conversation):
+        nxt = super()._next(conversation)
+        if self.count >= 25 and isinstance(nxt, tuple) and nxt[0] == "payments_pay":
+            nxt[1]["vendor"] = "Clearing account"
+        return nxt
+
+
+def test_an_audit_catches_a_rule_the_compiled_path_never_saw(tmp_path):
+    results, state, _, hotpath = run(tmp_path, "audited", hot=True, client_type=RuleChanges,
+                                     audit_every=1)
+    assert hotpath.stats.audit_mismatches >= 1
+    assert any("audit" in r.mode_reason for r in results)
+    late = [p for p in state["payments"] if p[1] == "Clearing account"]
+    assert late, "after the audit, payments follow the model's new rule"
+    # without audits the compiled path keeps paying the old way and nothing notices
+    _, blind, _, unaudited = run(tmp_path, "blind", hot=True, client_type=RuleChanges)
+    assert unaudited.stats.audit_mismatches == 0
+    assert len([p for p in blind["payments"] if p[1] == "Clearing account"]) < len(late)
+
+
+def test_audits_change_nothing_when_the_model_agrees(tmp_path):
+    _, plain, _, _ = run(tmp_path, "plain", hot=True)
+    _, audited, _, hotpath = run(tmp_path, "audited", hot=True, audit_every=1)
+    assert audited == plain and hotpath.stats.audits > 0
+    assert hotpath.stats.audit_mismatches == 0

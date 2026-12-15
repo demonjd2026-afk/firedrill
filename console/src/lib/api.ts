@@ -26,7 +26,8 @@ export interface RunEvent {
     | "history_synced"
     | "path"
     | "compiled"
-    | "hotpath";
+    | "hotpath"
+    | "blocked";
   invoice?: string;
   tool?: string;
   how?: string;

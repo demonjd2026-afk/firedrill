@@ -118,7 +118,8 @@ def cmd_run(args) -> None:
         # flight and added about two seconds to that call's measured first token.
         pass
 
-    hotpath = HotPath(state / "hotpath.json") if hot else None
+    audit_every = int(os.environ.get("FIREDRILL_AUDIT_EVERY", "4"))
+    hotpath = HotPath(state / "hotpath.json", audit_every=audit_every) if hot else None
     agent = Agent(args.task, client, gate, log, args.model, listener=show,
                   hotpath=hotpath, nonce=nonce)
     history.preload()
@@ -137,10 +138,12 @@ def cmd_run(args) -> None:
         stats = hotpath.stats
         print(f"hot path              {stats.compiled_units} compiled, {stats.fallbacks} fell "
               f"back, {stats.steps_without_model} reads without a model call, "
-              f"{provider.reused} contracts reused")
+              f"{provider.reused} contracts reused, {stats.audits} writes audited "
+              f"({stats.audit_mismatches} mismatches)")
         record("hotpath", compiled=stats.compiled_units, fallbacks=stats.fallbacks,
                reads_without_model=stats.steps_without_model,
-               contracts_reused=provider.reused, reasons=stats.reasons)
+               contracts_reused=provider.reused, reasons=stats.reasons,
+               audits=stats.audits, audit_mismatches=stats.audit_mismatches)
     if ttfts:
         ordered = sorted(ttfts)
         print(f"model calls           {len(ttfts)}")

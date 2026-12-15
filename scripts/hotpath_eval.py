@@ -79,7 +79,7 @@ def run(hot: bool, root: Path, cases: list[tuple] = CASES) -> dict:
     calls: list[dict] = []
     agent = Agent("eval", client, Gate(world, ledger, provider, policy=payout_policy(world)),
                   log, nonce=nonce,
-                  hotpath=HotPath() if hot else None,
+                  hotpath=HotPath(audit_every=4) if hot else None,
                   listener=lambda kind, data: calls.append(data) if kind == "model_call" else None)
     client.respond("Reply with the single word: ready", max_output_tokens=5)
     started = time.perf_counter()

@@ -41,6 +41,7 @@ WRITE_TOOLS: dict[str, ToolSpec] = {
     spec.tool: spec
     for spec in (
         ToolSpec("payments.pay", ("invoice",), "reference"),
+        ToolSpec("payments.schedule", ("invoice", "pay_on"), "reference"),
         ToolSpec("email.send", ("recipient", "subject"), "effect_header"),
         ToolSpec("calendar.create", ("title", "day"), "external_id"),
     )

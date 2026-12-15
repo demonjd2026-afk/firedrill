@@ -16,6 +16,8 @@ from .moss import FAST_MODEL, MossClient
 TOOL_CATALOGUE = """\
 payments.pay(vendor, invoice, amount_paise, reference, memo)        WRITE  creates a settled payment
 payments.reverse(reference)                                         WRITE  reverses settled payments with that reference
+payments.schedule(vendor, invoice, amount_paise, pay_on, reference, memo)  WRITE  creates a payment that settles on pay_on; until then its status is "scheduled"
+payments.cancel(reference)                                          WRITE  cancels scheduled payments with that reference
 payments.find(reference, invoice, status)                           READ   status defaults to "settled"; returns {count, items}
 payments.list()                                                     READ   every payment, any status
 email.send(recipient, subject, body, effect_header)                 WRITE  sends a message; a sent message cannot be unsent
@@ -112,13 +114,15 @@ class ModelContractProvider:
     """Callable contract provider backed by a Moss Inference model."""
 
     def __init__(self, client: MossClient, model: str = FAST_MODEL, use_schema: bool = True,
-                 reuse: bool = False, nonce: str = "", hints: bool = True):
+                 reuse: bool = False, nonce: str = "", hints: bool = True,
+                 instructions: str | None = None):
         self.client = client
         self.model = model
         self.use_schema = use_schema
         self.reuse = reuse
         self.nonce = nonce
         self.hints = hints
+        self.instructions = instructions or (INSTRUCTIONS if hints else PLAIN_INSTRUCTIONS)
         self.log: list[dict] = []
         self.reused = 0
         self._shapes: dict[str, dict] = {}
@@ -147,8 +151,7 @@ class ModelContractProvider:
         if self.nonce:
             prompt += f"\n(Internal trace id {self.nonce}. Never mention or use it.)\n"
         reply = self.client.respond(
-            prompt, instructions=INSTRUCTIONS if self.hints else PLAIN_INSTRUCTIONS,
-            model=self.model,
+            prompt, instructions=self.instructions, model=self.model,
             schema=CONTRACT_SCHEMA if self.use_schema else None,
             schema_name="recovery_contract", max_output_tokens=400)
         entry = {"tool": spec.tool, "attempt": attempt, "ttft_ms": reply.ttft_ms,

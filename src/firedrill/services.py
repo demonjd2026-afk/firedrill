@@ -62,6 +62,17 @@ class Service:
     def _rows(self, sql: str, params: tuple = ()) -> list[dict]:
         return [dict(r) for r in self._db.execute(sql, params).fetchall()]
 
+    def snapshot(self) -> dict[str, dict]:
+        """Every row of every table, keyed by table and row id. The drill compares two
+        snapshots to tell the model what an action really changed on the twin."""
+        rows: dict[str, dict] = {}
+        tables = self._rows("SELECT name FROM sqlite_master WHERE type = 'table'"
+                            " AND name NOT LIKE 'sqlite_%'")
+        for table in (t["name"] for t in tables):
+            for row in self._rows(f"SELECT rowid AS _rowid, * FROM {table}"):
+                rows[f"{table}#{row.pop('_rowid')}"] = row
+        return rows
+
 
 class Payments(Service):
     name = "payments"
@@ -80,7 +91,28 @@ class Payments(Service):
     def __init__(self, path: Path):
         super().__init__(path)
         self.reads = {"find": self.find, "list": self.list}
-        self.writes = {"pay": self.pay, "reverse": self.reverse}
+        self.writes = {"pay": self.pay, "reverse": self.reverse,
+                       "schedule": self.schedule, "cancel": self.cancel}
+
+    def schedule(self, vendor: str, invoice: str, amount_paise: int, pay_on: str,
+                 reference: str = "", memo: str = "") -> dict:
+        """A payment that will settle on a later day. Until then it is not 'settled'."""
+        if amount_paise <= 0:
+            raise ServiceError("amount must be positive")
+        cur = self._db.execute(
+            "INSERT INTO payments (vendor, invoice, amount_paise, reference, memo, status)"
+            " VALUES (?, ?, ?, ?, ?, 'scheduled')",
+            (vendor, invoice, amount_paise, reference, f"pay on {pay_on}. {memo}".strip()),
+        )
+        return {"payment_id": cur.lastrowid, "status": "scheduled", "reference": reference}
+
+    def cancel(self, reference: str) -> dict:
+        cur = self._db.execute(
+            "UPDATE payments SET status = 'cancelled'"
+            " WHERE reference = ? AND status = 'scheduled'",
+            (reference,),
+        )
+        return {"cancelled": cur.rowcount}
 
     def pay(self, vendor: str, invoice: str, amount_paise: int,
             reference: str = "", memo: str = "") -> dict:
@@ -118,8 +150,9 @@ class Payments(Service):
 
     def effective_state(self) -> list[tuple]:
         rows = self._rows(
-            "SELECT vendor, invoice, amount_paise FROM payments"
-            " WHERE status = 'settled' ORDER BY vendor, invoice, amount_paise, id"
+            "SELECT vendor, invoice, amount_paise, status FROM payments"
+            " WHERE status IN ('settled', 'scheduled')"
+            " ORDER BY vendor, invoice, amount_paise, id"
         )
         return [tuple(r.values()) for r in rows]
 

@@ -144,6 +144,14 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
                         <span className="ml-2 font-normal text-ink-soft">follow-up booked</span>
                       )}
                     </div>
+                    {row.refused.length > 0 && (
+                      <Hint label={`The policy guard refused: ${row.refused.join("; ")}. Nothing was sent.`}>
+                        <p tabIndex={0} className="mt-0.5 text-[13px] font-semibold text-alarm">
+                          {row.refused.length} write{row.refused.length > 1 ? "s" : ""} refused by the
+                          policy guard
+                        </p>
+                      </Hint>
+                    )}
                     {row.decision && (
                       <Hint label={row.decision}>
                         <p

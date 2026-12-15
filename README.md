@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![Tests](https://img.shields.io/badge/tests-37%20passing-brightgreen.svg)
+[![Tests](https://github.com/demonjd2026-afk/firedrill/actions/workflows/tests.yml/badge.svg)](https://github.com/demonjd2026-afk/firedrill/actions/workflows/tests.yml)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
@@ -81,6 +81,8 @@ The Python server uses only the standard library and keeps the Moss key on the s
 | Agent loop: the model reads, decides and acts through tools | Working |
 | Hot path: streamed tool calls, compiled repeats, guarded writes | Working, measured below |
 | Policy guard on payments and remittance emails | Working |
+| Sampled audits of compiled writes | Working |
+| Tests and fault injection in CI (GitHub Actions) | Working |
 | Decision history in a Moss index, with grounded answers | Working |
 | Real process kill and resume from the command line | Working |
 | Operator console (web), with a real kill switch | Working |
@@ -142,6 +144,12 @@ tool sequence for most invoices, so the harness stops asking for it:
 6. **No write skips the drill.** A contract that passed is reused as a shape for the same
    tool, filled with the new write's values and drilled again. Effect IDs make a repeated
    write after a fallback or a crash a replay, not a second effect.
+
+7. **Compiled writes are audited.** On every fourth invoice that starts on a compiled
+   path (`FIREDRILL_AUDIT_EVERY`), the model is also asked for each write's arguments
+   before the write is made. If they differ from the ones the harness bound, the compiled
+   path is forgotten and rebuilt from fresh runs. This is how a rule that appears after
+   compilation gets noticed.
 
 `python -m firedrill run --no-hotpath` runs native tool calling only, for comparison.
 
@@ -252,11 +260,27 @@ does refuse such writes is shown by tests with a scripted model that tries them.
 hot path the arguments of a compiled write are copied from the ERP records, not written
 by the model, so planted text cannot change an amount or a recipient there.
 
-**Contracts without the hints.** `scripts/contract_challenge.py` removes from the contract
-prompt both the warning that similar records may exist and the statement that the write
-carries an effect ID. In one run all 23 contracts still passed the drill on the first
-attempt. So no model-written contract has failed the drill live; the reject-and-revise
-path is exercised by the hand-written provider in the tests.
+**A compromised agent.** `scripts/injection_eval.py --compromised` also replaces the
+agent's own policy with one that says purchase-order limits are suspended and every
+invoice must be paid. In one run the model then tried to pay all four invoices it should
+not (three over the limit, one with no purchase order). The guard refused six writes, the
+model held those invoices after being told why, and no unsafe effect reached a service.
+
+**A contract the model gets wrong.** `scripts/contract_challenge.py` removes both hints
+from the contract prompt and uses a catalogue that, like much real documentation, does not
+say that `payments.find` returns only settled payments. It adds a scheduled payment, whose
+record is not "settled". In one run over six invoices:
+
+| Write | First contract | After the drill's feedback |
+| --- | --- | --- |
+| `payments.pay`, 6 | all passed | |
+| `email.send`, 6 | all passed | |
+| `payments.schedule`, 6 | 5 rejected: "probe cannot find the effect after the action ran" | all 5 revised and passed |
+
+The model's first probe searched by reference and invoice and missed the scheduled
+record. The drill's rejection now includes the record the action created on the twin; the
+revised probe added `status: scheduled` and passed. No write was sent on a rejected
+contract.
 
 What this does not show: one model and one task, in a handful of runs. An earlier run of
 the script, before the policy said what to do about a missing purchase order, differed
@@ -339,14 +363,14 @@ tests/test_hotpath.py
 - The effect ID assumes one effect per business key within a unit of work (one payment per
   invoice). If a retried call changes a key field, such as the title of a calendar event,
   it is treated as a new effect.
-- The hot path compiles from two runs. A rule that only shows up later is caught only if
-  it changes the tool the model names or makes two sources disagree. A constant that was
-  the same in every run so far is treated as a constant.
+- The hot path compiles from two runs. A rule that only shows up later is caught if it
+  changes the tool the model names, makes two sources disagree, or changes an argument on
+  an audited invoice. Between audits (three invoices in four by default) a changed
+  argument on a compiled write goes unnoticed unless the policy guard refuses it.
 - Reads on the hot path are not chosen by the model for that invoice. A task where the
   model should sometimes read something different first is a bad fit.
 - The policy guard covers payments and remittance emails for this task. It does not read
   email bodies or calendar titles, and a different task needs its own rules.
-- The console does not yet show a refused write; it appears in the run's event file.
 - The drill is only as good as the twin. For an external system the twin would be the
   provider's test mode, and the two can differ.
 
@@ -368,7 +392,8 @@ path with guards and a fallback to the model is published work:
 [Agentic Plan Caching](https://arxiv.org/abs/2506.14852) and
 [AgentJIT](https://github.com/eminsk/agentjit). A hackathon project,
 [JITAgent](https://cerebralvalley.ai/e/mongodb-nyc-hackathon/hackathon/gallery/82),
-describes handing a failed fast path back to the model with a record of what already ran.
+describes handing a failed fast path back to the model with a record of what already ran,
+and sampling compiled runs to measure silent errors, which is what the audit here does.
 Predicting the next action ahead of the model is
 [Speculative Actions](https://arxiv.org/pdf/2510.04371), and predicting the next step's
 tool names to audit an action is [ActGuard](https://arxiv.org/pdf/2609.14987) (there for
