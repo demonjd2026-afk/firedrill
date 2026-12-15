@@ -235,16 +235,28 @@ export default function App() {
   );
 }
 
-/** A door with a light over it. The light is the agent's state. */
+/** The mark: a flame on an exit-green tile. The small light beside it is the agent's state. */
 function Mark({ light }: { light: Light }) {
   return (
-    <span className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-sheet ring-1 ring-rule">
-      <svg viewBox="0 0 24 24" className="h-6 w-6" aria-hidden>
-        <path d="M6 21V5.5A1.5 1.5 0 0 1 7.5 4h9A1.5 1.5 0 0 1 18 5.5V21" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        <path d="M4 21h16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        <circle cx="14.6" cy="13" r="1.1" fill="currentColor" />
+    <span className="relative flex h-12 w-12 shrink-0">
+      <svg viewBox="0 0 48 48" className="h-12 w-12 drop-shadow-[0_6px_16px_rgb(47_227_154/0.28)]" aria-hidden>
+        <defs>
+          <linearGradient id="mark-tile" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#3df0a6" />
+            <stop offset="1" stopColor="#12b89b" />
+          </linearGradient>
+        </defs>
+        <rect width="48" height="48" rx="13" fill="url(#mark-tile)" />
+        <path
+          d="M24.6 9.500c.900 5.200-1.900 8-4.700 11.100C17.300 23.500 15 26.600 15 31.300a9 9 0 0 0 18 0c0-3-1-5.500-2.600-7.600-.600 2.300-1.800 3.700-3.500 4.300.900-5.300-.300-12.200-2.300-18.500z"
+          fill="#0a0f1c"
+        />
+        <path
+          d="M24 28.200c-2.200 2.200-3.600 3.800-3.600 6a3.600 3.600 0 0 0 7.200 0c0-2.200-1.400-3.800-3.600-6z"
+          fill="url(#mark-tile)"
+        />
       </svg>
-      <span className={cn("absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-paper", LIGHT[light].dot)} />
+      <span className={cn("absolute -right-1 -top-1 h-3 w-3 rounded-full ring-2 ring-paper", LIGHT[light].dot)} />
     </span>
   );
 }
