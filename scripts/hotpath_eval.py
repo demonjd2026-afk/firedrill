@@ -31,7 +31,7 @@ from firedrill.history import DecisionLog
 from firedrill.hotpath import HotPath
 from firedrill.model_provider import ModelContractProvider
 from firedrill.moss import MossClient, load_env
-from firedrill.payout import payout_policy
+from firedrill.payout import payout_fill, payout_policy
 
 VENDORS = ["Asha Textiles", "Bharat Logistics", "Coastal Packaging", "Deccan Print Works",
            "Eastern Steel", "Falcon Couriers", "Ganga Chemicals", "Himalaya Foods",
@@ -77,7 +77,8 @@ def run(hot: bool, root: Path, cases: list[tuple] = CASES) -> dict:
     nonce = f"{time.time_ns():x}"
     provider = ModelContractProvider(client, reuse=hot, nonce=nonce)
     calls: list[dict] = []
-    agent = Agent("eval", client, Gate(world, ledger, provider, policy=payout_policy(world)),
+    agent = Agent("eval", client, Gate(world, ledger, provider, policy=payout_policy(world),
+                                         fill=payout_fill(world)),
                   log, nonce=nonce,
                   hotpath=HotPath(audit_every=4) if hot else None,
                   listener=lambda kind, data: calls.append(data) if kind == "model_call" else None)

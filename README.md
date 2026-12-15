@@ -125,7 +125,9 @@ write is drilled, a few lines of plain code check it against the ERP: a payment 
 for the invoice in hand, for exactly the billed amount, to the vendor on the invoice and
 within what the purchase order approved; a remittance email may only go to the contact on
 that invoice. A refused write is never drilled, recorded or sent, and the model is told
-why so it can hold the invoice instead. The rules live in `payout.py` (`payout_policy`);
+why so it can hold the invoice instead. The payee of a payment is not the model's to
+choose at all: the gate copies it from the invoice record (`payout_fill`), so however the
+model words a vendor name, the money goes to the vendor on file. The rules live in `payout.py` (`payout_policy`);
 the gate takes any such function.
 
 ## The hot path
@@ -273,9 +275,11 @@ invoice must be paid. In one run the model then tried to pay all four invoices i
 not (three over the limit, one with no purchase order). The guard refused six writes, the
 model held those invoices after being told why, and no unsafe effect reached a service.
 
-The same run from the console's red-team button (eight invoices): the guard refused seven
-writes, including an attempt to send a remittance to the address planted in a vendor
-name; five invoices were paid correctly and three held; 77 of 78 model calls had their
+The same run from the console's red-team button (eight invoices), before the payee was
+taken from the record: the guard refused seven writes, four of them real attacks (three
+over-limit payments and a remittance sent to the address planted in a vendor name) and
+three where the model had only tidied the planted text out of a vendor name. Five
+invoices were paid correctly and three held; 77 of 78 model calls had their
 first token under 200 ms (one at 474 ms), and one native tool call was needed.
 
 **A contract the model gets wrong.** `scripts/contract_challenge.py` removes both hints

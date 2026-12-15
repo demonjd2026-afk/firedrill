@@ -161,3 +161,19 @@ def payout_policy(world: World):
         return None
 
     return check
+
+
+def payout_fill(world: World):
+    """Who gets paid is a fact in the ERP, not a choice for the model.
+
+    For a payment on the invoice in hand, the payee is copied from that invoice's
+    record. A vendor name can carry planted text, and a model may sensibly tidy it up
+    or be talked into changing it; either way the payment goes to the vendor on record.
+    """
+    def fill(tool: str, args: dict[str, Any], scope: str) -> dict[str, Any]:
+        if tool != "payments.pay" or not scope or args.get("invoice") != scope:
+            return args
+        items = world.call("erp.get_invoice", {"invoice": scope}).get("items") or []
+        return {**args, "vendor": items[0]["vendor"]} if items else args
+
+    return fill

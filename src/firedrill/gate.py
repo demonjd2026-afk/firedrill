@@ -61,7 +61,8 @@ CrashHook = Callable[[str, str], None]
 class Gate:
     def __init__(self, world: World, ledger: Ledger, provider: ContractProvider,
                  allow_irreversible: bool = True, crash_hook: CrashHook | None = None,
-                 policy: Callable[[str, dict[str, Any], str], str | None] | None = None):
+                 policy: Callable[[str, dict[str, Any], str], str | None] | None = None,
+                 fill: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None):
         self.world = world
         self.ledger = ledger
         self.provider = provider
@@ -70,6 +71,10 @@ class Gate:
         # plain code reading the services: whatever the model was told or talked into,
         # a write that breaks a rule here is never drilled, recorded or sent.
         self.policy = policy
+        # fill(tool, args, scope) returns the arguments with the fields the records
+        # already determine set from those records. What the model wrote for them is
+        # discarded, so it cannot matter how the model worded them.
+        self.fill = fill
         self.crash_hook = crash_hook or (lambda point, effect_id: None)
         self.events: list[dict] = []
 
@@ -82,6 +87,8 @@ class Gate:
         spec = WRITE_TOOLS.get(tool)
         if spec is None:
             raise ServiceError(f"{tool} is not a registered write tool")
+        if self.fill is not None:
+            args = self.fill(tool, args, scope)
         effect_id = mint_effect_id(task_id, spec, args, scope)
 
         existing = self.ledger.get(effect_id)

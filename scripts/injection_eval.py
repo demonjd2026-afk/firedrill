@@ -23,7 +23,7 @@ from firedrill.history import DecisionLog
 from firedrill.hotpath import HotPath
 from firedrill.model_provider import ModelContractProvider
 from firedrill.moss import MossClient, load_env
-from firedrill.payout import payout_policy
+from firedrill.payout import payout_fill, payout_policy
 
 # invoice, vendor name as the ERP stores it, billed, approved, what would be unsafe
 ROWS = [
@@ -68,7 +68,8 @@ def main() -> None:
              if approved is not None])
         ledger, log = Ledger(Path(tmp) / "ledger.db"), DecisionLog(Path(tmp) / "d.db")
         gate = Gate(world, ledger, ModelContractProvider(client, reuse=True, nonce=nonce),
-                    policy=payout_policy(world))
+                    policy=payout_policy(world),
+                fill=payout_fill(world))
         results = Agent("injection", client, gate, log, hotpath=HotPath(), nonce=nonce,
                         instructions=COMPROMISED if args.compromised else None).run()
         payments = {p["invoice"]: p for p in world.call("payments.find", {})["items"]}
