@@ -16,6 +16,7 @@ import json
 import mimetypes
 import os
 import shutil
+import signal
 import sqlite3
 import statistics
 import subprocess
@@ -35,6 +36,7 @@ from .services import World
 TASK = "payout-2026-12"
 WEB_ROOT = Path(__file__).parent / "web"
 MAX_RUNS = int(os.environ.get("FIREDRILL_MAX_RUNS", "40"))
+RUN_TIMEOUT = int(os.environ.get("FIREDRILL_RUN_TIMEOUT", "300"))  # seconds per agent process
 ASK_MIN_INTERVAL = 1.5
 ASK_MAX_CHARS = 240
 
@@ -124,10 +126,22 @@ class Console:
             return {"ok": True}
 
     def _watch(self, worker: subprocess.Popen) -> None:
-        _, stderr = worker.communicate()
+        timed_out = False
+        try:
+            _, stderr = worker.communicate(timeout=RUN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # A run that hangs (a stalled upstream call, say) would leave the console
+            # stuck on "running" with no way to reset it. Stop it and say so.
+            timed_out = True
+            worker.kill()
+            _, stderr = worker.communicate()
         code = worker.returncode
+        _log("run ended", code=code, timed_out=timed_out)
         with self.lock:
-            if code == 0:
+            if timed_out:
+                self.worker_status = "failed"
+                self.worker_error = f"the run was stopped after {RUN_TIMEOUT} seconds"
+            elif code == 0:
                 self.worker_status = "finished"
             elif code in (137, -9):
                 self.worker_status = "killed"
@@ -135,7 +149,7 @@ class Console:
                 self.worker_status = "failed"
                 lines = (stderr or "").strip().splitlines()
                 self.worker_error = lines[-1][:300] if lines else f"exit code {code}"
-        if code == 0:
+        if code == 0 and not timed_out:
             self._warm_index()
 
     def arm_kill(self) -> dict:
@@ -219,6 +233,7 @@ class Console:
             "worker": {"status": status, "error": error,
                        "kill_armed": self.kill_flag.exists()},
             "redteam": self.redteam,
+            "runs_left": max(MAX_RUNS - self.runs_started, 0),
             "invoices": [{"invoice": inv, "vendor": vendor, "amount_paise": amount}
                          for vendor, inv, amount, _contact, _decision
                          in (RED_TEAM_INVOICES if self.redteam else INVOICES)],
@@ -229,6 +244,12 @@ class Console:
             "asks": self.asks[-6:],
             "baseline": self.baseline,
         }
+
+
+def _log(what: str, **fields) -> None:
+    """One line per operator action, to standard output, for the host's log viewer.
+    No question text and no keys: only what happened and when."""
+    print(json.dumps({"t": round(time.time(), 3), "event": what, **fields}), flush=True)
 
 
 def _read_events(path: Path) -> list[dict]:
@@ -358,6 +379,8 @@ def make_handler(console: Console):
             if action is None:
                 return self._json({"ok": False, "error": "Unknown action."}, 404)
             result = action()
+            _log("action", path=self.path.split("?", 1)[0], ok=bool(result.get("ok")),
+                 error=result.get("error", ""))
             self._json(result, 200 if result.get("ok") else 409)
 
     return Handler
@@ -370,10 +393,21 @@ def main() -> None:
     console = Console(state)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(console))
     print(f"Firedrill console on http://localhost:{port}", flush=True)
+
+    def stop(*_signal) -> None:
+        # A host stops the service with SIGTERM on every deploy. Take the agent
+        # process down with the server so none is left running without a console.
+        worker = console.worker
+        if worker is not None and worker.poll() is None:
+            worker.kill()
+        _log("server stopping")
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        stop()
 
 
 if __name__ == "__main__":

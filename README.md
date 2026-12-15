@@ -83,6 +83,15 @@ no Node.js. To change the console: `cd console && npm install && npm run build`.
 The Python server uses only the standard library and keeps the Moss key on the server.
 `render.yaml` describes a hosted deployment.
 
+For a public deployment the server also: refuses posts that are not JSON (so another site's
+page cannot start runs), sends no-framing and same-origin content headers, stops an agent
+process that runs longer than `FIREDRILL_RUN_TIMEOUT` seconds (default 300), stops the
+agent when the host stops the server, caps runs per start with `FIREDRILL_MAX_RUNS`
+(default 40), and writes one log line per action to standard output. Set
+`FIREDRILL_NO_INDEX=1` on a host too small for the Moss SDK's embedding model; questions
+are then answered from the decision log alone. The console drives one shared agent, so
+everyone with the page open sees the same run.
+
 ## Status
 
 | Part | State |

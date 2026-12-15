@@ -377,3 +377,21 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
     for n in (1, 2, 3):                                     # but every decision is listed
         assert f"Paid INV-210{n} in full" in Capture.prompt
     log.close()
+
+
+def test_a_run_that_hangs_is_stopped_and_reported(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from firedrill import server
+    monkeypatch.setattr(server, "RUN_TIMEOUT", 1)
+    console = server.Console(tmp_path / "state")
+    console.worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                      text=True)
+    console.worker_status = "running"
+    console._watch(console.worker)
+    assert console.worker.poll() is not None                 # the process is gone
+    assert console.snapshot()["worker"]["status"] == "failed"
+    assert "stopped after 1 seconds" in console.snapshot()["worker"]["error"]
+    assert console.reset()["ok"] is True                     # and the console is usable again

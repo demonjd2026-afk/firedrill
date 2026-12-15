@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -161,6 +162,8 @@ class MossHistory:
         """Import the Moss SDK now. Its first import takes a couple of seconds and
         holds the interpreter; done lazily in the background thread, it stalled
         whichever model call was in flight and inflated that call's measured time."""
+        if os.environ.get("FIREDRILL_NO_INDEX") == "1":
+            return
         try:
             import moss  # noqa: F401
         except Exception as exc:
@@ -168,6 +171,10 @@ class MossHistory:
 
     def sync(self) -> int:
         """Copy unsynced decisions to the index. Returns how many were copied."""
+        if os.environ.get("FIREDRILL_NO_INDEX") == "1":
+            # For a host too small for the Moss SDK's embedding model: skip the copy.
+            # Questions are then answered from the decision log, which is always passed.
+            return 0
         with self._sync_lock:
             pending = self.log.unsynced(self.task_id)
             if not pending:

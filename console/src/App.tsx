@@ -64,7 +64,8 @@ export default function App() {
   const { data: snapshot, error } = useQuery({
     queryKey: ["state"],
     queryFn: fetchState,
-    refetchInterval: 700,
+    // Fast while an agent is running, gentle on the server when nothing is happening.
+    refetchInterval: (query) => (query.state.data?.worker.status === "running" ? 700 : 2500),
   });
 
   const act = useMutation({
@@ -229,7 +230,9 @@ export default function App() {
         Every model call runs on Moss Inference. Time to first token is measured on the console
         server, from sending the request to the first streamed token, and each run sends a fresh
         trace value so no call is answered from a cache. Payments, emails and calendar events are
-        sandboxed services, not real money.
+        sandboxed services, not real money. This console drives one shared agent: a run started
+        here is visible to everyone who has the page open. {snapshot.runs_left} run
+        {snapshot.runs_left === 1 ? "" : "s"} left before this server needs a restart.
       </footer>
     </Shell>
   );
