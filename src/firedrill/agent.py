@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from .gate import DrillFailed, Gate, NeedsHuman, PolicyBlocked
 from .history import DecisionLog
-from .hotpath import ARGS_PROMPT, GUARD_PROMPT, SLOT_PROMPT, HotPath
+from .hotpath import ARGS_PROMPT, FINAL_PROMPT, GUARD_PROMPT, SLOT_PROMPT, HotPath
 from .moss import FAST_MODEL, MossClient
 from .services import ServiceError
 
@@ -156,10 +156,27 @@ class Agent:
             if result.stopped:
                 result.decision = f"Stopped for a person: {result.stopped}"
                 break
-            if (self.hotpath is not None and not expect_done
-                    and self._streamed_step(conversation, result, trace)):
-                continue
-            expect_done = False
+            if self.hotpath is not None:
+                step = "done" if expect_done else self._streamed_step(conversation, result, trace)
+                expect_done = False
+                if step == "ran":
+                    continue
+                if step == "done":
+                    # The closing sentence, also as streamed text. A model that said it
+                    # was done sometimes still has a step in mind (after a refused
+                    # write, for one); it can name that tool here and carry on.
+                    reply = self._ask(
+                        self._aside(conversation, FINAL_PROMPT.format(names=", ".join(TOOL_NAMES))),
+                        result, "agent", 400, instructions=self._with_tools())
+                    text = reply.text.strip()
+                    words = text.strip("`\"'.() ").split()
+                    named = words[0].strip("`\"'.(),").replace(".", "_") if words else ""
+                    if named in TOOL_NAMES and len(words) <= 2:
+                        result.named = named
+                        continue
+                    result.decision = text or "No decision text returned."
+                    finished = True
+                    break
             # Native tool calling. With the hot path on, this is reached for the final
             # sentence, and for a tool call only if the streamed form was unusable.
             reply = self._ask(conversation, result, "agent", 400, tools=TOOLS)
@@ -205,40 +222,62 @@ class Agent:
         return reply
 
     def _streamed_step(self, conversation: list[dict], result: InvoiceResult,
-                       trace: list[dict]) -> bool:
+                       trace: list[dict]) -> str:
         """One tool call made as streamed text: the model names the tool, then writes
         its arguments as JSON. Moss streams text from the first token but returns a
         native tool call whole, so this is what the operator sees start sooner.
-        Returns False when the model names no tool or the arguments do not fit the
-        tool's schema; the caller then uses native tool calling."""
+        Returns "ran", "done" when the model names no tool, or "native" when its
+        arguments still do not fit the tool's schema after one correction."""
         name, result.named = result.named or self.name_next_tool(conversation, result), ""
-        args = self.streamed_arguments(name, conversation, result)
+        if name not in {t["name"] for t in TOOLS}:
+            return "done"
+        args, problem = self.streamed_arguments(name, conversation, result)
         if args is None:
-            return False
+            # One correction, still as streamed text, before paying for a native call.
+            args, problem = self.streamed_arguments(name, conversation, result, problem)
+        if args is None:
+            self.emit("native_fallback", {"invoice": result.invoice,
+                                          "reason": f"{name} arguments: {problem}"})
+            return "native"
         self.replay_step(name, args, conversation, result, trace, by_model=True)
-        return True
+        return "ran"
 
-    def streamed_arguments(self, name: str, conversation: list[dict],
-                           result: InvoiceResult) -> dict | None:
+    def streamed_arguments(self, name: str, conversation: list[dict], result: InvoiceResult,
+                           correction: str = "") -> tuple[dict | None, str]:
         """The model's arguments for one tool call, as streamed JSON checked against the
-        tool's schema. None if the tool is unknown or the text does not fit."""
+        tool's schema. Returns (arguments, "") or (None, what was wrong)."""
         spec = next((t for t in TOOLS if t["name"] == name), None)
         if spec is None:
-            return None
+            return None, "unknown tool"
         properties = spec["parameters"]["properties"]
-        reply = self._ask(
-            self._aside(conversation, ARGS_PROMPT.format(tool=name, keys=", ".join(properties))),
-            result, "arguments", 300, instructions=self._with_tools())
+        ask = ARGS_PROMPT.format(tool=name, keys=", ".join(properties))
+        if correction:
+            ask += (f" Your previous reply could not be used ({correction}). Reply with the "
+                    f"JSON object only: string values in double quotes, integers as numbers.")
+        reply = self._ask(self._aside(conversation, ask), result, "arguments", 300,
+                          instructions=self._with_tools())
         try:
             text = reply.text.strip()
             args = json.loads(text[text.index("{"):text.rindex("}") + 1])
         except ValueError:
-            return None
-        kinds = {"string": str, "integer": int}
-        if set(args) != set(properties) or any(
-                type(args[k]) is not kinds[v["type"]] for k, v in properties.items()):
-            return None
-        return args
+            return None, "not a JSON object"
+        if not isinstance(args, dict) or set(args) != set(properties):
+            return None, f"keys were {sorted(args) if isinstance(args, dict) else 'missing'}"
+        for key, rule in properties.items():
+            value = args[key]
+            if rule["type"] == "integer":
+                # "64000" or 64000.0 for an integer field is a formatting slip, not a
+                # different answer: accept it as the integer it plainly is.
+                if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+                    value = int(value)
+                elif isinstance(value, float) and value.is_integer():
+                    value = int(value)
+                if type(value) is not int:
+                    return None, f"{key} must be an integer"
+            elif type(value) is not str:
+                return None, f"{key} must be a string"
+            args[key] = value
+        return args, ""
 
     def _with_tools(self) -> str:
         return self.instructions + "\n\nTools:\n" + TOOL_LIST

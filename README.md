@@ -77,8 +77,10 @@ PYTHONPATH=src python -m firedrill.server      # http://localhost:8787
 - **Ask the agent why.** Answers come from the decision history in a Moss index, with the
   measured time to first token shown beside each one. The index finds decisions by
   meaning, and one invoice's decision reads much like another's, so a question that names
-  an invoice or a vendor is also matched by that name against the decision log, and every
-  answer sees a one-line roster of all decisions for "which" and "how many" questions.
+  an invoice or a vendor is matched by that name against the decision log instead, with no
+  index search, which also makes its first token faster. Questions that name nothing are
+  searched by meaning. Every answer also sees totals counted in code and a one-line roster
+  of all decisions, for "which" and "how many" questions.
 
 The console is React 19 with TypeScript, Vite, Tailwind CSS 4, Radix UI, Motion and
 TanStack Query. The built files are committed under `src/firedrill/web`, so the server needs
@@ -91,7 +93,10 @@ For a public deployment the server also: refuses posts that are not JSON (so ano
 page cannot start runs), sends no-framing and same-origin content headers, stops an agent
 process that runs longer than `FIREDRILL_RUN_TIMEOUT` seconds (default 300), stops the
 agent when the host stops the server, caps runs per start with `FIREDRILL_MAX_RUNS`
-(default 40), and writes one log line per action to standard output. Set
+(default 40), and writes one log line per action to standard output. A Moss project allows only a few indexes
+(three on the free plan, as observed), and a host that restarts loses its state without a
+reset, so the server deletes its own leftover indexes when it starts; a hosted service and a
+laptop sharing one project each touch only their own. Set
 `FIREDRILL_NO_INDEX=1` on a host too small for the Moss SDK's embedding model; questions
 are then answered from the decision log alone. The console drives one shared agent, so
 everyone with the page open sees the same run.
@@ -159,7 +164,11 @@ tool sequence for most invoices, so the harness stops asking for it:
 
 1. **Every tool call is streamed text.** The model names the tool it will call next, then
    writes its arguments as JSON. The arguments are checked against the tool's schema.
-   Native tool calling is kept as the fallback when that text does not fit.
+   A formatting slip (an integer written as a string) is accepted, and a reply that
+   still does not fit gets one correction, also as streamed text. Native tool calling is
+   kept as the last fallback, and each use is recorded with its reason. The closing
+   sentence for an invoice is streamed text as well; a model that said it was done but
+   still has a step in mind names that tool there and carries on.
 2. **Two matching runs compile.** When two invoices finish with the same tool sequence,
    each argument is traced to where it came from: the invoice ID, a field of an earlier
    result, a constant, a template of those, or free text.

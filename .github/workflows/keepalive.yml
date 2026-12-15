@@ -1,0 +1,17 @@
+name: keep the demo awake
+
+# The hosted demo runs on a free instance that sleeps after 15 minutes without traffic
+# and then takes about a minute to wake. This asks its health check every 10 minutes so
+# a judge opening the link gets the page at once. It starts no agent run and costs no
+# Moss usage. Delete this file after judging.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS --max-time 90 https://firedrill.onrender.com/healthz

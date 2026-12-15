@@ -115,7 +115,43 @@ def run_index(state: Path, task_id: str) -> str:
     if not marker.exists():
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(secrets.token_hex(4))
-    return index_name(f"{task_id}-{marker.read_text().strip()}")
+    return index_name(f"{task_id}-{instance_name()}-{marker.read_text().strip()}")
+
+
+def instance_name() -> str:
+    """Which deployment this is: a hosted service and a laptop can share one Moss
+    project, and each must only ever clean up its own indexes."""
+    return (os.environ.get("FIREDRILL_INSTANCE") or os.environ.get("RENDER_SERVICE_NAME")
+            or "local")
+
+
+def drop_stale_indexes(state: Path, task_id: str, project_id: str, project_key: str) -> list[str]:
+    """Delete this deployment's indexes from runs that no longer exist.
+
+    A host that restarts or sleeps loses its state folder without a reset, and the run's
+    index is left behind. A Moss project allows only a few indexes (three, on the free
+    plan, as observed), so a handful of restarts would stop every later copy. Called
+    once when the console server starts. Returns the names it deleted.
+    """
+    if not project_id or not project_key:
+        return []
+    marker = Path(state) / "run_id"
+    keep = run_index(state, task_id) if marker.exists() else ""
+    prefix = index_name(f"{task_id}-{instance_name()}-")
+    try:
+        from moss import MossClient as MossContext  # optional dependency
+
+        async def drop() -> list[str]:
+            client = MossContext(project_id, project_key)
+            stale = [info.name for info in await client.list_indexes()
+                     if info.name.startswith(prefix) and info.name != keep]
+            for name in stale:
+                await client.delete_index(name)
+            return stale
+
+        return asyncio.run(drop())
+    except Exception:
+        return []
 
 
 def drop_run_index(state: Path, task_id: str, project_id: str, project_key: str) -> bool:
@@ -127,7 +163,7 @@ def drop_run_index(state: Path, task_id: str, project_id: str, project_key: str)
     marker = Path(state) / "run_id"
     if not marker.exists() or not project_id or not project_key:
         return False
-    name = index_name(f"{task_id}-{marker.read_text().strip()}")
+    name = run_index(state, task_id)
     try:
         from moss import MossClient as MossContext  # optional dependency
 
@@ -249,6 +285,10 @@ class MossHistory:
             instructions=("You are the operator console of a payables agent. Answer the "
                           "question in one or two sentences using only the decision history "
                           "provided. If the history does not cover it, say so." + context),
-            indexes=[self.index] if any_synced else None,
+            # When the question names an invoice or a vendor, its decision is already
+            # in the context by exact match, so the index search (and its extra delay
+            # before the first token) is skipped. Questions that name nothing still
+            # search the index by meaning.
+            indexes=[self.index] if any_synced and not named else None,
             max_output_tokens=120,
         )

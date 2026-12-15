@@ -310,7 +310,15 @@ def test_each_fresh_state_folder_gets_its_own_history_index(tmp_path):
     first = run_index(tmp_path / "a", "payout")
     assert run_index(tmp_path / "a", "payout") == first        # stable for one run
     assert run_index(tmp_path / "b", "payout") != first        # a reset is a new run
-    assert first.startswith("firedrill-payout-")
+    assert first.startswith("firedrill-payout-local-")      # named for this deployment
+
+
+def test_a_hosted_deployment_and_a_laptop_never_share_an_index_name(tmp_path, monkeypatch):
+    from firedrill.history import run_index
+    local = run_index(tmp_path / "a", "payout")
+    monkeypatch.setenv("RENDER_SERVICE_NAME", "firedrill")
+    hosted = run_index(tmp_path / "a", "payout")
+    assert hosted != local and hosted.startswith("firedrill-payout-firedrill-")
 
 
 def test_the_console_server_refuses_cross_site_style_posts_and_sets_safety_headers(tmp_path):
@@ -352,9 +360,10 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
     class Capture:
         prompt = ""
 
-        def respond(self, prompt, instructions="", **_):
+        def respond(self, prompt, instructions="", indexes=None, **_):
             Capture.question = prompt
             Capture.prompt = instructions          # the context rides in the instructions
+            Capture.indexes = indexes
             return FakeReply("ok")
 
     log = DecisionLog(tmp_path / "d.db")
@@ -366,6 +375,7 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
 
     history.answer("How much was paid for INV-2102?")
     assert Capture.question == "How much was paid for INV-2102?"   # the search query, alone
+    assert Capture.indexes is None       # found by name: no index search needed
     assert "Paid INV-2102 in full for 2000 paise" in Capture.prompt
     assert Capture.prompt.count("INV-2103") == 1           # only in the one-line roster
 
@@ -374,6 +384,7 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
 
     history.answer("Which invoices were held?")            # names nothing: index only
     assert "Decisions about what the question names" not in Capture.prompt
+    assert Capture.indexes                # names nothing: searched by meaning
     assert "3 invoices handled (3 paid)" in Capture.prompt     # counted in code, not by the model
     for n in (1, 2, 3):                                     # but every decision is listed
         assert f"Paid INV-210{n} in full" in Capture.prompt

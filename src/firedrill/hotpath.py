@@ -49,6 +49,11 @@ ARGS_PROMPT = (
     "Do not call a tool in this reply. You are about to call {tool}. Reply with only its "
     "arguments as one JSON object with exactly the keys {keys}. No other text."
 )
+FINAL_PROMPT = (
+    "Do not call a tool in this reply. If every step for this invoice is finished, reply "
+    "with your final one-sentence decision as the policy describes. If a tool call is "
+    "still needed, reply with only that tool's name (one of: {names})."
+)
 SLOT_PROMPT = (
     "Do not call a tool in this reply. You are about to call {tool}. Reply with only the "
     "text for its '{arg}' argument, nothing else. Earlier values of this argument, for "
@@ -277,7 +282,7 @@ class HotPath:
                 return self._fallback(str(why))
             if audited and agent.is_write(step.tool):
                 self.stats.audits += 1
-                theirs = agent.streamed_arguments(step.tool, conversation, result)
+                theirs, _problem = agent.streamed_arguments(step.tool, conversation, result)
                 differs = [arg for arg, binding in step.bindings.items()
                            if binding[0] in ("src", "const")
                            and (theirs is None or not _same(theirs.get(arg), args[arg]))]

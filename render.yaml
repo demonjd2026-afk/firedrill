@@ -6,6 +6,8 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: PYTHONPATH=src python -m firedrill.server
     healthCheckPath: /healthz
+    # Deploy a push only after the GitHub Actions tests pass on it.
+    autoDeployTrigger: checksPass
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.7"

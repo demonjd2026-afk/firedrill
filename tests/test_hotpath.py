@@ -44,6 +44,9 @@ class PolicyClient:
         if tools is None and "as one JSON object" in last:
             self.text_turns += 1
             return Reply(json.dumps(nxt[1]), 1.0, 2.0, "fake")
+        if tools is None and "final one-sentence decision" in last:
+            self.text_turns += 1
+            return Reply(nxt if isinstance(nxt, str) else nxt[0], 1.0, 2.0, "fake")
         if tools is None:
             self.text_turns += 1
             return Reply(f"Written fresh, call {self.count}.", 1.0, 2.0, "fake")
@@ -351,3 +354,53 @@ def test_the_payee_comes_from_the_record_whatever_the_model_writes(tmp_path):
     assert not [e for e in gate.events if e["kind"] == "blocked"]
     ledger.close()
     world.close()
+
+
+# --- streamed arguments that need tidying or one correction ------------------
+
+class Sloppy(PolicyClient):
+    """Writes integers as strings, and gets the JSON wrong once before correcting it."""
+    slips = 0
+
+    def respond(self, conversation, tools=None, **kw):
+        last = conversation[-1].get("content", "") if "role" in conversation[-1] else ""
+        if tools is None and "as one JSON object" in last:
+            self.count += 1
+            self.text_turns += 1
+            name, args = self._next(conversation)
+            if "could not be used" not in last and name == "email_send" and Sloppy.slips < 2:
+                Sloppy.slips += 1
+                return Reply("Sure, here are the arguments you asked for.", 1.0, 2.0, "fake")
+            args = {k: (str(v) if isinstance(v, int) else v) for k, v in args.items()}
+            return Reply(json.dumps(args), 1.0, 2.0, "fake")
+        return super().respond(conversation, tools=tools, **kw)
+
+
+def test_formatting_slips_are_absorbed_without_a_native_tool_call(tmp_path):
+    Sloppy.slips = 0
+    _, expected, _, _ = run(tmp_path, "plain", hot=False)
+    _, state, client, _ = run(tmp_path, "sloppy", hot=True, client_type=Sloppy)
+    assert state == expected
+    assert Sloppy.slips == 2            # the bad replies happened and were corrected
+    assert client.tool_turns == 0       # with no native tool call
+
+
+class SaysDoneTooEarly(PolicyClient):
+    """Claims to be done before the remittance email, then names it when asked to close."""
+
+    def respond(self, conversation, tools=None, **kw):
+        last = conversation[-1].get("content", "") if "role" in conversation[-1] else ""
+        nxt = self._next(conversation)
+        if tools is None and "name of the tool" in last and isinstance(nxt, tuple) \
+                and nxt[0] == "email_send":
+            self.count += 1
+            self.text_turns += 1
+            return Reply("DONE", 1.0, 2.0, "fake")
+        return super().respond(conversation, tools=tools, **kw)
+
+
+def test_a_model_that_says_done_too_early_still_finishes_without_a_native_call(tmp_path):
+    _, expected, _, _ = run(tmp_path, "plain", hot=False)
+    _, state, client, _ = run(tmp_path, "early", hot=True, client_type=SaysDoneTooEarly)
+    assert state == expected            # every remittance email was still sent
+    assert client.tool_turns == 0

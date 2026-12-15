@@ -28,7 +28,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .harness import run_trial
-from .history import DecisionLog, MossHistory, drop_run_index, run_index
+from .history import (DecisionLog, MossHistory, drop_run_index, drop_stale_indexes,
+                      run_index)
 from .moss import MossClient, MossError, load_env
 from .payout import INVOICES, seed_world, RED_TEAM_INVOICES
 from .services import World
@@ -393,6 +394,14 @@ def main() -> None:
     console = Console(state)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(console))
     print(f"Firedrill console on http://localhost:{port}", flush=True)
+
+    def tidy() -> None:
+        if os.environ.get("FIREDRILL_NO_INDEX") != "1":
+            gone = drop_stale_indexes(state, TASK, os.environ.get("MOSS_PROJECT_ID", ""),
+                                      os.environ.get("MOSS_PROJECT_KEY", ""))
+            _log("stale indexes removed", count=len(gone))
+
+    threading.Thread(target=tidy, daemon=True).start()
 
     def stop(*_signal) -> None:
         # A host stops the service with SIGTERM on every deploy. Take the agent
