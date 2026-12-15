@@ -17,6 +17,8 @@ Team: Clean Getaway.
 
 ## How it works
 
+![Firedrill architecture: every write passes the gate, where its recovery is rehearsed on a fork of the services, before the ledger sends it](docs/architecture.png)
+
 Every tool is a read or a write. Reads pass straight through. For each write:
 
 1. **Effect ID.** The runtime derives an ID from the task and the tool's business key
