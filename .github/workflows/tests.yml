@@ -1,0 +1,21 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest
+      # The suite calls no model and needs no key: a scripted stand-in plays the model.
+      - run: PYTHONPATH=src python -m pytest -q
+      - run: PYTHONPATH=src python scripts/fault_injection.py
