@@ -352,8 +352,9 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
     class Capture:
         prompt = ""
 
-        def respond(self, prompt, **_):
-            Capture.prompt = prompt
+        def respond(self, prompt, instructions="", **_):
+            Capture.question = prompt
+            Capture.prompt = instructions          # the context rides in the instructions
             return FakeReply("ok")
 
     log = DecisionLog(tmp_path / "d.db")
@@ -364,6 +365,7 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
     history = MossHistory(log, TASK, Capture(), "id", "key")
 
     history.answer("How much was paid for INV-2102?")
+    assert Capture.question == "How much was paid for INV-2102?"   # the search query, alone
     assert "Paid INV-2102 in full for 2000 paise" in Capture.prompt
     assert Capture.prompt.count("INV-2103") == 1           # only in the one-line roster
 

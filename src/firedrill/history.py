@@ -211,27 +211,30 @@ class MossHistory:
         fresh = self.log.unsynced(self.task_id)
         everything = self.log.all(self.task_id)
         any_synced = len(fresh) < len(everything)
-        prompt = question
+        # The question alone is what Moss searches the index with: a longer input made
+        # the search, and so the first token, several times slower. Everything else the
+        # answer may need rides in the instructions.
+        context = ""
         # The index finds decisions by meaning, and one invoice's decision reads much
         # like another's. A question that names an invoice or a vendor is also matched
         # by that name against the decision log, so the right record is always in view.
         named = [d for d in everything if d not in fresh and _names(question, d)][:4]
         if named:
-            prompt += "\n\nDecisions about what the question names:\n" + "\n\n".join(
+            context += "\n\nDecisions about what the question names:\n" + "\n\n".join(
                 as_document(d) for d in named)
         # The index returns only its closest few documents, which is not enough for
         # "which" and "how many" questions. One line per decision covers those.
         if everything:
-            prompt += "\n\nEvery decision in this run, one line each:\n" + "\n".join(
+            context += "\n\nEvery decision in this run, one line each:\n" + "\n".join(
                 d["decision"].split(". ")[0][:140] for d in everything[:60])
         if fresh:
-            prompt += "\n\nMost recent decisions, not yet in the index:\n" + "\n\n".join(
+            context += "\n\nMost recent decisions, not yet in the index:\n" + "\n\n".join(
                 as_document(d) for d in fresh)
         return self.inference.respond(
-            prompt,
+            question,
             instructions=("You are the operator console of a payables agent. Answer the "
                           "question in one or two sentences using only the decision history "
-                          "provided. If the history does not cover it, say so."),
+                          "provided. If the history does not cover it, say so." + context),
             indexes=[self.index] if any_synced else None,
             max_output_tokens=120,
         )
