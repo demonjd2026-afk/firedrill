@@ -216,7 +216,11 @@ export default function App() {
           <CallKinds snapshot={snapshot} />
           <Records snapshot={snapshot} />
           <div className="md:col-span-2 xl:col-span-1">
-            <AskAgent asks={snapshot.asks} rows={rows} />
+            <AskAgent
+              asks={snapshot.asks}
+              rows={rows}
+              copyError={[...snapshot.events].reverse().find((e) => e.kind === "history_synced")?.error}
+            />
           </div>
         </aside>
       </div>

@@ -21,15 +21,15 @@ export function Kpis({ snapshot, rows }: { snapshot: Snapshot; rows: Row[] }) {
   const tiles: Tile[] = [
     {
       label: "First token, median",
-      value: latency ? String(Math.round(latency.p50)) : "0",
-      unit: "ms",
+      value: latency ? String(Math.round(latency.p50)) : "",
+      unit: latency ? "ms" : "no calls yet",
       tone: latency ? (latency.p50 < 200 ? "exit" : "amber") : undefined,
       hint: "Median time from sending a request to Moss Inference to its first streamed token, over every model call in this run.",
     },
     {
       label: "Calls under 200 ms",
-      value: latency ? `${latency.under_200}` : "0",
-      unit: latency ? `of ${latency.count}` : undefined,
+      value: latency ? `${latency.under_200}` : "",
+      unit: latency ? `of ${latency.count}` : "no calls yet",
       tone: latency ? (latency.under_200 === latency.count ? "exit" : "amber") : undefined,
       hint: latency ? `Slowest call: ${Math.round(latency.max)} ms.` : "No calls measured yet.",
     },
@@ -83,7 +83,11 @@ export function Kpis({ snapshot, rows }: { snapshot: Snapshot; rows: Row[] }) {
               >
                 {tile.value}
               </span>
-              {tile.unit && <span className="tabular text-[13px] text-ink-soft">{tile.unit}</span>}
+              {tile.unit && (
+                <span className={cn("tabular text-[13px] text-ink-soft", !tile.value && "leading-[34px]")}>
+                  {tile.unit}
+                </span>
+              )}
             </dd>
           </div>
         </Hint>

@@ -118,7 +118,7 @@ function suggestions(rows: Row[]): string[] {
   ];
 }
 
-export function AskAgent({ asks, rows }: { asks: Ask[]; rows: Row[] }) {
+export function AskAgent({ asks, rows, copyError }: { asks: Ask[]; rows: Row[]; copyError?: string | null }) {
   const [question, setQuestion] = useState("");
   const queryClient = useQueryClient();
   const ask = useMutation({
@@ -161,6 +161,12 @@ export function AskAgent({ asks, rows }: { asks: Ask[]; rows: Row[] }) {
             </button>
           </Hint>
         </form>
+        {copyError && (
+          <p className="mt-3 rounded-md bg-amber-soft px-3 py-2 text-[12.5px] leading-snug text-amber ring-1 ring-amber/30">
+            The copy of this run's decisions to the Moss index did not go through ({copyError}).
+            Questions are answered from the decision log directly.
+          </p>
+        )}
         {asks.length === 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
             {suggestions(rows).map((s) => (

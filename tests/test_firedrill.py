@@ -311,3 +311,36 @@ def test_each_fresh_state_folder_gets_its_own_history_index(tmp_path):
     assert run_index(tmp_path / "a", "payout") == first        # stable for one run
     assert run_index(tmp_path / "b", "payout") != first        # a reset is a new run
     assert first.startswith("firedrill-payout-")
+
+
+def test_the_console_server_refuses_cross_site_style_posts_and_sets_safety_headers(tmp_path):
+    import json as _json
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from firedrill.server import Console, make_handler
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Console(tmp_path / "state")))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        # what another site's form could send: not JSON, so it is turned away
+        form = urllib.request.Request(base + "/api/start", data=b"x=1", method="POST",
+                                      headers={"Content-Type": "text/plain"})
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(form)
+        assert refused.value.code == 415
+
+        with urllib.request.urlopen(base + "/api/state") as reply:
+            assert reply.headers["X-Frame-Options"] == "DENY"
+            assert reply.headers["X-Content-Type-Options"] == "nosniff"
+            assert "frame-ancestors 'none'" in reply.headers["Content-Security-Policy"]
+            assert _json.load(reply)["worker"]["status"] == "idle"
+
+        # a path that tries to climb out of the web folder gets the console page
+        with urllib.request.urlopen(base + "/../../pyproject.toml") as reply:
+            assert b"[project]" not in reply.read()
+    finally:
+        server.shutdown()

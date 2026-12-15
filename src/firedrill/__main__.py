@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .agent import COMPROMISED_INSTRUCTIONS, Agent, crash_hook_from_env
 from .gate import Gate, recover
-from .history import DecisionLog, MossHistory, run_index
+from .history import DecisionLog, MossHistory, drop_run_index, run_index
 from .hotpath import HotPath
 from .ledger import Ledger
 from .model_provider import ModelContractProvider
@@ -40,6 +40,8 @@ def _state(args) -> Path:
 
 def cmd_reset(args) -> None:
     state = _state(args)
+    drop_run_index(state, args.task, os.environ.get("MOSS_PROJECT_ID", ""),
+                   os.environ.get("MOSS_PROJECT_KEY", ""))
     shutil.rmtree(state, ignore_errors=True)
     world = World(state / "services")
     redteam = getattr(args, "redteam", False)
@@ -171,7 +173,8 @@ def cmd_status(args) -> None:
     print(f"ledger entries        {dict(states)}")
     print(f"settled payments      {sum(paid.values())} across {len(paid)} invoices")
     print(f"invoices paid twice   {sorted(i for i, n in paid.items() if n > 1) or 'none'}")
-    print(f"emails sent this run  {world.call('email.search', {})['count'] - 12}")
+    sent = [e for e in world.call("email.search", {})["items"] if e.get("effect_header")]
+    print(f"emails sent this run  {len(sent)}")
     print(f"calendar events       {world.call('calendar.find', {})['count']}")
     world.close()
     ledger.close()

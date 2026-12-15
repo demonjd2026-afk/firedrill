@@ -107,6 +107,30 @@ def run_index(state: Path, task_id: str) -> str:
     return index_name(f"{task_id}-{marker.read_text().strip()}")
 
 
+def drop_run_index(state: Path, task_id: str, project_id: str, project_key: str) -> bool:
+    """Delete the index of the run in this state folder, if it ever made one.
+
+    Called when a run is reset, so a hosted console does not leave one index behind per
+    run. Best effort: the index is a copy, and a failure here must not block a reset.
+    """
+    marker = Path(state) / "run_id"
+    if not marker.exists() or not project_id or not project_key:
+        return False
+    name = index_name(f"{task_id}-{marker.read_text().strip()}")
+    try:
+        from moss import MossClient as MossContext  # optional dependency
+
+        async def drop() -> bool:
+            client = MossContext(project_id, project_key)
+            if name not in {info.name for info in await client.list_indexes()}:
+                return False
+            return bool(await client.delete_index(name))
+
+        return asyncio.run(drop())
+    except Exception:
+        return False
+
+
 class MossHistory:
     """Copies the decision log to a Moss index and answers questions from it."""
 

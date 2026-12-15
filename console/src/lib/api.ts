@@ -38,6 +38,7 @@ export interface RunEvent {
   by_model?: boolean;
   mode?: PathMode;
   reason?: string;
+  error?: string | null;
   ttft_ms?: number | null;
   total_ms?: number;
   events?: Array<DrillEvent | { kind: string }>;

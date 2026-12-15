@@ -20,13 +20,14 @@ import sqlite3
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .harness import run_trial
-from .history import DecisionLog, MossHistory, run_index
+from .history import DecisionLog, MossHistory, drop_run_index, run_index
 from .moss import MossClient, MossError, load_env
 from .payout import INVOICES, seed_world, RED_TEAM_INVOICES
 from .services import World
@@ -67,12 +68,29 @@ class Console:
     # -- state on disk -------------------------------------------------------
 
     def _seed(self, redteam: bool = False) -> None:
+        self._drop_old_index()
         shutil.rmtree(self.state, ignore_errors=True)
         world = World(self.state / "services")
         seed_world(world, RED_TEAM_INVOICES if redteam else None)
         world.close()
         if redteam:
             (self.state / "redteam").write_text("red team\n")
+
+    def _drop_old_index(self) -> None:
+        """Remove the finished run's index in the background, so runs do not pile up
+        indexes in the Moss project. The run ID is read before the state is wiped."""
+        marker = self.state / "run_id"
+        if not marker.exists():
+            return
+        scratch = Path(tempfile.mkdtemp(prefix="firedrill-old-run-"))
+        shutil.copy(marker, scratch / "run_id")
+
+        def drop() -> None:
+            drop_run_index(scratch, TASK, os.environ.get("MOSS_PROJECT_ID", ""),
+                           os.environ.get("MOSS_PROJECT_KEY", ""))
+            shutil.rmtree(scratch, ignore_errors=True)
+
+        threading.Thread(target=drop, daemon=True).start()
 
     @property
     def redteam(self) -> bool:
@@ -306,7 +324,24 @@ def make_handler(console: Console):
             self.end_headers()
             self.wfile.write(body)
 
+        def end_headers(self) -> None:
+            # Sent with every response: no framing, no sniffing, nothing loaded from
+            # anywhere but this server.
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+                             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            super().end_headers()
+
         def do_POST(self) -> None:
+            # Another site's page can send a form or plain-text POST to this server
+            # without asking. It cannot send JSON without a preflight this server never
+            # grants. Requiring JSON keeps strangers' pages from starting paid runs.
+            if "application/json" not in (self.headers.get("Content-Type") or ""):
+                return self._json({"ok": False, "error": "Send JSON."}, 415)
             length = min(int(self.headers.get("Content-Length") or 0), 4096)
             try:
                 data = json.loads(self.rfile.read(length) or b"{}")

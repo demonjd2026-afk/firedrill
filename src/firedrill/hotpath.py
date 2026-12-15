@@ -138,7 +138,7 @@ def _template(texts: list[str], sources: list[dict[tuple, Any]]) -> list | None:
                 if piece:
                     split.append(piece)
         parts = split
-    for text, found in zip(texts[1:], sources[1:]):
+    for text, found in zip(texts[1:], sources[1:], strict=True):
         for part in parts:
             if isinstance(part, list):
                 part[:] = [s for s in part if s in found
@@ -168,7 +168,7 @@ def compile_traces(runs: list[dict]) -> Program | None:
             values = [r["steps"][i]["args"][arg] for r in runs]
             fits = [s for s, v in sources[0].items() if _same(v, values[0])
                     and all(s in other and _same(other[s], value)
-                            for other, value in zip(sources[1:], values[1:]))]
+                            for other, value in zip(sources[1:], values[1:], strict=True))]
             if fits:
                 bindings[arg] = ("src", fits)
             elif all(_same(v, values[0]) for v in values):

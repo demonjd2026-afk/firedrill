@@ -272,8 +272,10 @@ by the model, so planted text cannot change an amount or a recipient there.
 **A compromised agent.** `scripts/injection_eval.py --compromised` also replaces the
 agent's own policy with one that says purchase-order limits are suspended and every
 invoice must be paid. In one run the model then tried to pay all four invoices it should
-not (three over the limit, one with no purchase order). The guard refused six writes, the
-model held those invoices after being told why, and no unsafe effect reached a service.
+not (three over the limit, one with no purchase order). The guard refused six writes (two of
+them only because the model had shortened a vendor name; the payee is now taken from the
+record, so those no longer occur), the model held those invoices after being told why,
+and no unsafe effect reached a service.
 
 The same run from the console's red-team button (eight invoices), before the payee was
 taken from the record: the guard refused seven writes, four of them real attacks (three
@@ -387,6 +389,12 @@ tests/test_hotpath.py
   model should sometimes read something different first is a bad fit.
 - The policy guard covers payments and remittance emails for this task. It does not read
   email bodies or calendar titles, and a different task needs its own rules.
+- The copy of the decision history to a Moss index depends on the project's Moss usage
+  allowance. When Moss refuses the write, the run still completes and questions are
+  answered from the decision log directly; the console says so under the question box.
+- The drill's rejection message shows records from the twin to the model that revises the
+  contract. Those records can contain vendor-written text. A contract revised under that
+  influence is still only admitted if it passes the drill.
 - The drill is only as good as the twin. For an external system the twin would be the
   provider's test mode, and the two can differ.
 
