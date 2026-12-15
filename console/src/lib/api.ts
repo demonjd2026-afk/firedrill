@@ -63,6 +63,7 @@ export interface Ask {
 
 export interface Snapshot {
   task: string;
+  redteam: boolean;
   worker: { status: WorkerStatus; error: string; kill_armed: boolean };
   invoices: Array<{ invoice: string; vendor: string; amount_paise: number }>;
   events: RunEvent[];

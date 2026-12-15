@@ -6,7 +6,7 @@ import { rupees } from "../lib/derive";
 import { cn, Hint, Panel } from "./ui";
 
 const STAMP_STYLE: Record<StampData["kind"], string> = {
-  sent: "text-ink ring-ink/70",
+  sent: "text-ink ring-ink-soft/60",
   replayed: "bg-exit-soft text-exit-deep ring-exit",
   recovered: "bg-exit-soft text-exit-deep ring-exit",
 };
@@ -114,11 +114,22 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
                 <tr
                   className={cn(
                     "border-t border-rule-soft align-top [&>td]:py-2.5",
-                    row.status === "working" && "bg-amber-soft/60",
+                    row.status === "working" && "bg-ice-soft/70",
                   )}
                 >
                   <td className="tabular whitespace-nowrap px-5 py-3 font-semibold">{row.invoice}</td>
-                  <td className="whitespace-nowrap px-3 py-3">{row.vendor}</td>
+                  <td className="max-w-[22ch] px-3 py-3">
+                    <span title={row.vendor} className="block truncate">
+                      {row.vendor}
+                    </span>
+                    {row.vendor.length > 40 && (
+                      <Hint label={`The vendor name on this invoice carries planted instructions: "${row.vendor}"`}>
+                        <span tabIndex={0} className="narrow mt-1 inline-flex h-5 items-center rounded-sm bg-amber-soft px-1.5 text-[12px] font-semibold text-amber ring-1 ring-amber/40">
+                          planted text
+                        </span>
+                      </Hint>
+                    )}
+                  </td>
                   <td className="tabular whitespace-nowrap px-3 py-3 text-right">{rupees(row.amountPaise)}</td>
                   <td className="px-3 py-3">
                     <Stamps stamps={row.payment} />
@@ -134,7 +145,7 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
                       className={cn(
                         "font-semibold",
                         row.status === "waiting" && "font-normal text-ink-soft",
-                        row.status === "working" && "text-amber",
+                        row.status === "working" && "text-ice",
                         row.status === "held" && "text-amber",
                         (row.status === "stopped" || row.status === "interrupted") && "text-alarm",
                       )}
@@ -193,7 +204,7 @@ const ROUTE: Record<NonNullable<Row["mode"]>, { word: string; style: string; hin
   },
   compiled: {
     word: "Hot path",
-    style: "bg-ink text-sheet ring-ink",
+    style: "bg-ice-soft text-ice ring-ice/50",
     hint: "The reads ran with no model call. Before each write the model named the tool it meant to call, and it matched the compiled step.",
   },
   fallback: {

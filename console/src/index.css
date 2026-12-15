@@ -1,24 +1,28 @@
 @import "tailwindcss";
 @import "@fontsource-variable/archivo/wdth.css";
 
-/* Ledger paper, exit-sign green, alarm red. */
+/* Night shift in a control room: deep navy surfaces, and three signal lights that mean
+   what they mean on an exit sign and an alarm panel. Ice blue is reserved for data. */
 @theme {
   --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
 
   --breakpoint-3xl: 131.25rem;
-  --color-paper: #f3f6ef;
-  --color-sheet: #fdfefb;
-  --color-ink: #14211a;
-  --color-ink-soft: #52625a;
-  --color-rule: #d3dccf;
-  --color-rule-soft: #e6ece2;
-  --color-exit: #0b7a4b;
-  --color-exit-deep: #075c38;
-  --color-exit-soft: #e1f0e6;
-  --color-alarm: #c4321a;
-  --color-alarm-soft: #fbe8e3;
-  --color-amber: #9a5f08;
-  --color-amber-soft: #faefd8;
+  --color-paper: #0a0f1c;
+  --color-sheet: #10172a;
+  --color-raised: #172038;
+  --color-ink: #eef3fb;
+  --color-ink-soft: #93a1ba;
+  --color-rule: #26324d;
+  --color-rule-soft: #19223a;
+  --color-exit: #2fe39a;
+  --color-exit-deep: #8df3c8;
+  --color-exit-soft: #0e2c25;
+  --color-alarm: #f24a33;
+  --color-alarm-soft: #3a1612;
+  --color-amber: #ffb648;
+  --color-amber-soft: #33250c;
+  --color-ice: #7cc4ff;
+  --color-ice-soft: #12283f;
 }
 
 html {
@@ -27,11 +31,21 @@ html {
   font-family: var(--font-sans);
   font-variation-settings: "wdth" 100;
   -webkit-font-smoothing: antialiased;
+  color-scheme: dark;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+}
+
+/* A faint survey grid, fading out down the page. */
+.grid-floor {
+  background-image:
+    linear-gradient(to right, rgb(124 196 255 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(124 196 255 / 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: linear-gradient(to bottom, black, transparent 70%);
 }
 
 .wide {
@@ -45,6 +59,23 @@ body {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+.panel {
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0.025), transparent 120px), var(--color-sheet);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 24px 48px -32px rgb(0 0 0 / 0.7);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+.pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+::selection { background: rgb(47 227 154 / 0.3); }
+
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--color-rule); border-radius: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
 
 :focus-visible {
   outline: 2px solid var(--color-exit);

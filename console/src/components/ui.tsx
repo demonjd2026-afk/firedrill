@@ -10,10 +10,11 @@ export function cn(...inputs: ClassValue[]) {
 type Tone = "go" | "alarm" | "quiet";
 
 const TONES: Record<Tone, string> = {
-  go: "bg-exit text-white hover:bg-exit-deep disabled:bg-rule disabled:text-ink-soft",
+  go: "bg-exit text-paper hover:bg-exit-deep disabled:bg-rule-soft disabled:text-ink-soft",
   alarm:
-    "bg-alarm text-white hover:brightness-90 disabled:bg-transparent disabled:text-ink-soft disabled:ring-1 disabled:ring-rule",
-  quiet: "text-ink ring-1 ring-rule hover:bg-rule-soft disabled:text-ink-soft disabled:hover:bg-transparent",
+    "bg-alarm text-white hover:brightness-110 disabled:bg-transparent disabled:text-ink-soft disabled:ring-1 disabled:ring-rule",
+  quiet:
+    "text-ink ring-1 ring-rule hover:bg-raised disabled:text-ink-soft/60 disabled:hover:bg-transparent",
 };
 
 export function Button({
@@ -25,7 +26,7 @@ export function Button({
   return (
     <button
       className={cn(
-        "inline-flex h-11 items-center gap-2 rounded-md px-4 text-[15px] font-semibold transition-colors disabled:cursor-not-allowed",
+        "inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[14px] font-semibold transition-colors disabled:cursor-not-allowed",
         TONES[tone],
         className,
       )}
@@ -43,7 +44,7 @@ export function Hint({ label, children }: { label: ReactNode; children: ReactNod
       <Tooltip.Portal>
         <Tooltip.Content
           sideOffset={6}
-          className="z-50 max-w-72 rounded-md bg-ink px-3 py-2 text-[13px] leading-snug text-sheet shadow-lg"
+          className="z-50 max-w-80 rounded-lg bg-ink px-3 py-2 text-[13px] leading-snug text-paper shadow-xl"
         >
           {label}
           <Tooltip.Arrow className="fill-ink" />
@@ -65,9 +66,9 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("rounded-lg bg-sheet ring-1 ring-rule", className)}>
-      <header className="flex items-baseline justify-between gap-4 border-b border-rule px-5 py-3">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
+    <section className={cn("panel overflow-hidden rounded-xl ring-1 ring-rule", className)}>
+      <header className="flex items-baseline justify-between gap-4 border-b border-rule-soft px-5 py-3">
+        <h2 className="text-[14px] font-semibold tracking-wide">{title}</h2>
         {aside && <div className="text-[13px] text-ink-soft">{aside}</div>}
       </header>
       {children}

@@ -187,3 +187,42 @@ export function rupees(paise: number): string {
     maximumFractionDigits: 0,
   }).format(paise / 100);
 }
+
+export type RecorderItem =
+  | { kind: "call"; ms: number; purpose: CallPurpose; native: boolean }
+  | { kind: "skip"; tool: string }
+  | { kind: "refused"; reason: string }
+  | { kind: "killed" }
+  | { kind: "recovered" };
+
+export interface RecorderGroup {
+  invoice: string;
+  items: RecorderItem[];
+}
+
+/** The run as one strip: every model call, every read made with no model call, and the
+ *  moments the process was killed, recovered, or had a write refused. */
+export function recorderGroups(events: RunEvent[]): RecorderGroup[] {
+  const groups: RecorderGroup[] = [];
+  const open = (invoice: string) => {
+    let group = groups[groups.length - 1];
+    if (!group || group.invoice !== invoice) {
+      group = { invoice, items: [] };
+      groups.push(group);
+    }
+    return group;
+  };
+  for (const e of events) {
+    if (!e.invoice) continue;
+    if (e.kind === "invoice_started") open(e.invoice);
+    else if (e.kind === "model_call" && typeof e.ttft_ms === "number")
+      open(e.invoice).items.push({ kind: "call", ms: e.ttft_ms, purpose: e.purpose ?? "agent", native: e.tool_call === true });
+    else if (e.kind === "read" && e.by_model === false)
+      open(e.invoice).items.push({ kind: "skip", tool: e.tool ?? "" });
+    else if (e.kind === "blocked")
+      open(e.invoice).items.push({ kind: "refused", reason: (e.reason ?? "").replace("blocked by policy: ", "") });
+    else if (e.kind === "killed") open(e.invoice).items.push({ kind: "killed" });
+    else if (e.kind === "recovered") open(e.invoice).items.push({ kind: "recovered" });
+  }
+  return groups;
+}

@@ -28,7 +28,7 @@ from pathlib import Path
 from .harness import run_trial
 from .history import DecisionLog, MossHistory
 from .moss import MossClient, MossError, load_env
-from .payout import INVOICES, seed_world
+from .payout import INVOICES, seed_world, RED_TEAM_INVOICES
 from .services import World
 
 TASK = "payout-2026-12"
@@ -66,11 +66,17 @@ class Console:
 
     # -- state on disk -------------------------------------------------------
 
-    def _seed(self) -> None:
+    def _seed(self, redteam: bool = False) -> None:
         shutil.rmtree(self.state, ignore_errors=True)
         world = World(self.state / "services")
-        seed_world(world)
+        seed_world(world, RED_TEAM_INVOICES if redteam else None)
         world.close()
+        if redteam:
+            (self.state / "redteam").write_text("red team\n")
+
+    @property
+    def redteam(self) -> bool:
+        return (self.state / "redteam").exists()
 
     def _compute_baseline(self) -> None:
         """The same kill against plain retry, simulated without a model."""
@@ -121,16 +127,16 @@ class Console:
             self.kill_flag.write_text("kill after the next payment is sent")
             return {"ok": True}
 
-    def reset(self) -> dict:
+    def reset(self, redteam: bool = False) -> dict:
         with self.lock:
             if self.worker is not None and self.worker.poll() is None:
                 return {"ok": False, "error": "Stop the agent before resetting."}
-            self._seed()
+            self._seed(redteam)
             self.worker_status, self.worker_error, self.asks = "idle", "", []
             return {"ok": True}
 
-    def restart(self) -> dict:
-        result = self.reset()
+    def restart(self, redteam: bool = False) -> dict:
+        result = self.reset(redteam)
         return self.start() if result.get("ok") else result
 
     # -- questions -----------------------------------------------------------
@@ -193,8 +199,10 @@ class Console:
             "task": TASK,
             "worker": {"status": status, "error": error,
                        "kill_armed": self.kill_flag.exists()},
+            "redteam": self.redteam,
             "invoices": [{"invoice": inv, "vendor": vendor, "amount_paise": amount}
-                         for vendor, inv, amount, _contact, _decision in INVOICES],
+                         for vendor, inv, amount, _contact, _decision
+                         in (RED_TEAM_INVOICES if self.redteam else INVOICES)],
             "events": events,
             "ledger": _ledger(self.state / "ledger.db"),
             "counts": _counts(self.state / "services"),
@@ -307,7 +315,7 @@ def make_handler(console: Console):
                 "/api/start": console.start,
                 "/api/kill": console.arm_kill,
                 "/api/reset": console.reset,
-                "/api/restart": console.restart,
+                "/api/restart": lambda: console.restart(bool(data.get("redteam"))),
                 "/api/ask": lambda: console.ask(str(data.get("question", ""))),
             }
             action = actions.get(self.path.split("?", 1)[0])

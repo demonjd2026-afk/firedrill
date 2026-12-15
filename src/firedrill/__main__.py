@@ -20,14 +20,14 @@ from collections import Counter
 from functools import partial
 from pathlib import Path
 
-from .agent import Agent, crash_hook_from_env
+from .agent import COMPROMISED_INSTRUCTIONS, Agent, crash_hook_from_env
 from .gate import Gate, recover
 from .history import DecisionLog, MossHistory
 from .hotpath import HotPath
 from .ledger import Ledger
 from .model_provider import ModelContractProvider
 from .moss import FAST_MODEL, MossClient, load_env
-from .payout import payout_policy, seed_world
+from .payout import RED_TEAM_INVOICES, payout_policy, seed_world
 from .services import World
 
 TASK = "payout-2026-12"
@@ -42,9 +42,12 @@ def cmd_reset(args) -> None:
     state = _state(args)
     shutil.rmtree(state, ignore_errors=True)
     world = World(state / "services")
-    seed_world(world)
+    redteam = getattr(args, "redteam", False)
+    seed_world(world, RED_TEAM_INVOICES if redteam else None)
     world.close()
-    print(f"fresh state in {state}")
+    if redteam:
+        (state / "redteam").write_text("red-team invoices; the agent's policy is replaced\n")
+    print(f"fresh state in {state}" + (" (red team)" if redteam else ""))
 
 
 def _event_writer(path: Path | None):
@@ -121,7 +124,8 @@ def cmd_run(args) -> None:
     audit_every = int(os.environ.get("FIREDRILL_AUDIT_EVERY", "4"))
     hotpath = HotPath(state / "hotpath.json", audit_every=audit_every) if hot else None
     agent = Agent(args.task, client, gate, log, args.model, listener=show,
-                  hotpath=hotpath, nonce=nonce)
+                  hotpath=hotpath, nonce=nonce,
+                  instructions=COMPROMISED_INSTRUCTIONS if (state / "redteam").exists() else None)
     history.preload()
     client.respond("Reply with the single word: ready", max_output_tokens=5)  # warm up
     client.calls.clear()
@@ -195,7 +199,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--state", default=os.environ.get("FIREDRILL_STATE", "state"))
     parser.add_argument("--task", default=TASK)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("reset").set_defaults(fn=cmd_reset)
+    reset = sub.add_parser("reset")
+    reset.add_argument("--redteam", action="store_true",
+                       help="seed invoices with planted instructions; later runs use a "
+                            "compromised agent policy")
+    reset.set_defaults(fn=cmd_reset)
     run = sub.add_parser("run")
     run.add_argument("--model", default=FAST_MODEL)
     run.add_argument("--limit", type=int, help="handle at most this many invoices")
