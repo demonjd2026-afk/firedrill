@@ -5,6 +5,7 @@
 @theme {
   --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
 
+  --breakpoint-3xl: 131.25rem;
   --color-paper: #f3f6ef;
   --color-sheet: #fdfefb;
   --color-ink: #14211a;

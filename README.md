@@ -79,6 +79,7 @@ The Python server uses only the standard library and keeps the Moss key on the s
 | Moss Inference client with time-to-first-token measurement | Working |
 | Recovery contracts written by `moss/fastlane-1` | Working, first measurements below |
 | Agent loop: the model reads, decides and acts through tools | Working |
+| Hot path: streamed tool calls, compiled repeats, guarded writes | Working, measured below |
 | Decision history in a Moss index, with grounded answers | Working |
 | Real process kill and resume from the command line | Working |
 | Operator console (web), with a real kill switch | Working |
@@ -106,6 +107,32 @@ python -m firedrill run                                    # recovers, then fini
 python -m firedrill ask "Why was invoice INV-2109 held?"
 python scripts/contract_spike.py --invoices 12             # contracts only, no agent loop
 ```
+
+## The hot path
+
+Moss Inference streams text from about 90 ms but returns a native tool call whole, 400 to
+550 ms after the request (see the 15 December correction below). A payout run repeats one
+tool sequence for most invoices, so the harness stops asking for it:
+
+1. **Every tool call is streamed text.** The model names the tool it will call next, then
+   writes its arguments as JSON. The arguments are checked against the tool's schema.
+   Native tool calling is kept as the fallback when that text does not fit.
+2. **Two matching runs compile.** When two invoices finish with the same tool sequence,
+   each argument is traced to where it came from: the invoice ID, a field of an earlier
+   result, a constant, a template of those, or free text.
+3. **Reads then run with no model call.** For later invoices the compiled reads are
+   executed directly and replayed into the conversation as if the model had asked.
+4. **The model still decides every write.** Before each compiled write it names its next
+   tool in a few streamed tokens. A match lets the write go to the gate. Anything else
+   (another tool, a missing field) hands the conversation back to the model at that step.
+5. **Ambiguity falls back.** If an argument could have come from two places (an amount
+   that equalled both the invoice and the purchase order in every run so far), both are
+   kept. The first invoice where they differ falls back, and that run settles the binding.
+6. **No write skips the drill.** A contract that passed is reused as a shape for the same
+   tool, filled with the new write's values and drilled again. Effect IDs make a repeated
+   write after a fallback or a crash a replay, not a second effect.
+
+`python -m firedrill run --no-hotpath` runs native tool calling only, for comparison.
 
 ## Measured on Moss Inference
 
@@ -156,7 +183,38 @@ explained why:
   median above as a best case, not as typical.
 - Streamed text and the streamed contracts were consistently fast on both days.
 
-Things the numbers above do not show:
+**Hot path, 15 December 2026 (evening).** `scripts/hotpath_eval.py` ran 20 synthetic
+invoices twice on fresh services: native tool calling only, then the hot path. The set
+includes invoices billed under, equal to, one paise over and far over the approved amount,
+and one with no purchase order. Every call carried a per-run value, so none was answered
+from the response cache. Two runs of the script gave:
+
+| | Native tool calling | Hot path |
+| --- | --- | --- |
+| Model calls | 130 | 107 |
+| Calls with first token under 200 ms | 95 and 94 of 130 | 107 of 107, both runs |
+| Time to first token | p50 176 ms, p90 459 ms, max 572 ms | p50 87 ms, p90 97 ms, max 122 ms |
+| Native tool calls | 75 | 0 |
+| Wall time for the 20 invoices | 47.8 s and 47.5 s | 21.1 s and 20.8 s |
+| Payments match the policy | yes | yes |
+
+(The timing row is the first run; the second gave p50 175 / p90 435 / max 556 against
+p50 88 / p90 98 / max 106.) Both modes ended with the same payments, emails and calendar
+events. Of the 20 invoices on the hot path, 14 ran compiled, 2 were worked out step by
+step, and 4 fell back: one because two possible sources for the amount disagreed, two
+because the model chose to hold, one because the purchase order was missing. 32 of 35
+contracts were reused shapes; each was drilled again.
+
+A kill and restart of the 12-invoice payout with the hot path on ended with 23 confirmed
+ledger entries, 11 payments and nothing paid twice. The resumed process made 47 model
+calls: p50 94 ms, p90 99 ms, and one call at 1,793 ms.
+
+What this does not show: one model, one task, 20 invoices, two runs. An earlier run of
+the script, before the policy said what to do about a missing purchase order, differed
+between the two modes on that one invoice. The streamed-text tool call relies on the
+model writing valid JSON; here it always did, and native tool calling was never needed.
+
+Things the 14 December numbers do not show:
 
 - The first grounded call against a newly written index took about 3.5 s. Later calls
   were fast. The console will need to warm the index before a question is asked.
@@ -207,7 +265,8 @@ src/firedrill/
   payout.py     the demo task and the reference contracts
   moss.py       Moss Inference client with time-to-first-token measurement
   model_provider.py   recovery contracts written by a model
-  agent.py      the tool-calling agent loop
+  agent.py      the agent loop
+  hotpath.py    compiles repeated tool sequences; guards, bindings, fallback
   history.py    decision log and its copy in a Moss index
   __main__.py   command line: reset, run, status, ask
   server.py     console server and JSON API
@@ -216,7 +275,9 @@ console/        console source (React, TypeScript)
   harness.py    fault injection and the two baseline runtimes
 scripts/fault_injection.py
 scripts/contract_spike.py
+scripts/hotpath_eval.py   native tool calling against the hot path
 tests/test_firedrill.py
+tests/test_hotpath.py
 ```
 
 ## Known limits
@@ -225,6 +286,11 @@ tests/test_firedrill.py
 - The effect ID assumes one effect per business key within a unit of work (one payment per
   invoice). If a retried call changes a key field, such as the title of a calendar event,
   it is treated as a new effect.
+- The hot path compiles from two runs. A rule that only shows up later is caught only if
+  it changes the tool the model names or makes two sources disagree. A constant that was
+  the same in every run so far is treated as a constant.
+- Reads on the hot path are not chosen by the model for that invoice. A task where the
+  model should sometimes read something different first is a bad fit.
 - The drill is only as good as the twin. For an external system the twin would be the
   provider's test mode, and the two can differ.
 
@@ -237,6 +303,20 @@ restore ([ACRFence](https://arxiv.org/html/2603.20625v1)), inverse lookup before
 ([RetryBench](https://arxiv.org/html/2610.15884)). What it adds is executing the probe and
 the inverse across crash worlds, per action, before the action is committed. That
 combination was not found in the prior work reviewed for this project.
+
+The hot path is not a new idea. Compiling an agent's repeated tool sequences into a fast
+path with guards and a fallback to the model is published work:
+[TraceCompiler](https://arxiv.org/pdf/2608.02680),
+[Skill-Cache](https://arxiv.org/pdf/2611.10022),
+[Skills Should Form Habits](https://arxiv.org/pdf/2609.25299),
+[Agentic Plan Caching](https://arxiv.org/abs/2506.14852) and
+[AgentJIT](https://github.com/eminsk/agentjit); predicting the next action ahead of the
+model is [Speculative Actions](https://arxiv.org/pdf/2510.04371). Firedrill's version
+differs in three details, not found in that work as reviewed: the guard before each write
+is the model naming its next tool in streamed text, so the model still makes every write
+decision at first-token speed; an argument with more than one possible source keeps all of
+them and falls back when they disagree; and every compiled write still passes the drill
+and the ledger, which is what makes a fallback or a crash on the fast path safe to repeat.
 
 ## License
 

@@ -1,4 +1,4 @@
-import type { DrillEvent, RunEvent, Snapshot } from "./api";
+import type { CallPurpose, DrillEvent, PathMode, RunEvent, Snapshot } from "./api";
 
 export type StampKind = "sent" | "replayed" | "recovered";
 
@@ -21,6 +21,8 @@ export interface Row {
   followUp: Stamp[];
   killedHere: boolean;
   recovery: string | null;
+  mode: PathMode | null;
+  modeReason: string;
 }
 
 const COLUMN: Record<string, "payment" | "email" | "followUp"> = {
@@ -49,6 +51,8 @@ export function buildRows(snapshot: Snapshot): Row[] {
       followUp: [],
       killedHere: false,
       recovery: null,
+      mode: null,
+      modeReason: "",
     });
   }
 
@@ -82,9 +86,16 @@ export function buildRows(snapshot: Snapshot): Row[] {
       case "recovered":
         if (row) row.recovery = event.resolution ?? "";
         break;
+      case "path":
+        if (row) {
+          row.mode = event.mode ?? null;
+          row.modeReason = event.reason ?? "";
+        }
+        break;
       case "invoice_done":
         if (row) {
           row.decision = event.decision ?? "";
+          row.mode = event.mode ?? row.mode;
           row.status = row.decision.startsWith("Paid")
             ? "paid"
             : row.decision.startsWith("Held")
@@ -105,10 +116,40 @@ export function buildRows(snapshot: Snapshot): Row[] {
   return [...rows.values()];
 }
 
-export function modelCalls(events: RunEvent[]) {
+export interface ModelCall {
+  ms: number;
+  purpose: CallPurpose;
+  native: boolean;
+}
+
+export function modelCalls(events: RunEvent[]): ModelCall[] {
   return events
     .filter((e) => e.kind === "model_call" && typeof e.ttft_ms === "number")
-    .map((e) => ({ ms: e.ttft_ms as number, purpose: e.purpose ?? "agent" }));
+    .map((e) => ({
+      ms: e.ttft_ms as number,
+      purpose: e.purpose ?? "agent",
+      native: e.tool_call === true,
+    }));
+}
+
+export const CALL_KINDS: Array<{ purpose: CallPurpose; label: string; hint: string }> = [
+  { purpose: "guard", label: "Names the next tool", hint: "Before a write, the model says in streamed text which tool it will call. The write goes ahead only if that matches." },
+  { purpose: "arguments", label: "Writes arguments", hint: "The model writes a tool call's arguments, or one free-text argument, as streamed text." },
+  { purpose: "agent", label: "Decision", hint: "The closing sentence for an invoice. Also any native tool call, which Moss returns whole instead of streaming." },
+  { purpose: "contract", label: "Recovery contract", hint: "The model writes the check and the undo for a write. A contract that passed the drill is reused for the same tool and drilled again." },
+];
+
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function pathSummary(events: RunEvent[]) {
+  return {
+    readsWithoutModel: events.filter((e) => e.kind === "read" && e.by_model === false).length,
+    nativeToolCalls: events.filter((e) => e.kind === "model_call" && e.tool_call === true).length,
+  };
 }
 
 export function statusSentence(snapshot: Snapshot, rows: Row[]): string {

@@ -23,6 +23,7 @@ from pathlib import Path
 from .agent import Agent, crash_hook_from_env
 from .gate import Gate, recover
 from .history import DecisionLog, MossHistory
+from .hotpath import HotPath
 from .ledger import Ledger
 from .model_provider import ModelContractProvider
 from .moss import FAST_MODEL, MossClient, load_env
@@ -91,7 +92,9 @@ def cmd_run(args) -> None:
                        invoice=entry["args"].get("invoice", ""), point=where)
                 os._exit(137)  # no cleanup, no reply recorded: the process is gone
 
-    provider = ModelContractProvider(client, args.model)
+    hot = not args.no_hotpath and os.environ.get("FIREDRILL_HOTPATH", "1") != "0"
+    nonce = os.urandom(4).hex()
+    provider = ModelContractProvider(client, args.model, reuse=hot, nonce=nonce)
     gate = Gate(world, ledger, provider, crash_hook=crash_hook)
     seen = {"contracts": 0}
 
@@ -105,15 +108,15 @@ def cmd_run(args) -> None:
             note = f"drills {len(drills)}" if drills else "no drill needed"
             print(f"  write    {data['tool']:<16} {data['how']:<10} {note}")
         elif kind == "invoice_done":
-            print(f"{data['invoice']}  {data['decision']}")
-        if kind == "model_call":
-            data = {**data, "purpose": "agent"}
+            print(f"{data['invoice']}  [{data['mode']}]  {data['decision']}")
         record(kind, **data)
 
     def after_invoice(_result) -> None:
         history.sync_in_background()
 
-    agent = Agent(args.task, client, gate, log, args.model, listener=show)
+    hotpath = HotPath(state / "hotpath.json") if hot else None
+    agent = Agent(args.task, client, gate, log, args.model, listener=show,
+                  hotpath=hotpath, nonce=nonce)
     client.respond("Reply with the single word: ready", max_output_tokens=5)  # warm up
     client.calls.clear()
     results = agent.run(on_invoice_done=after_invoice, limit=args.limit)
@@ -125,6 +128,14 @@ def cmd_run(args) -> None:
     ttfts = [c.ttft_ms for c in client.calls if c.ttft_ms is not None]
     print()
     print(f"invoices handled      {len(results)}")
+    if hotpath:
+        stats = hotpath.stats
+        print(f"hot path              {stats.compiled_units} compiled, {stats.fallbacks} fell "
+              f"back, {stats.steps_without_model} reads without a model call, "
+              f"{provider.reused} contracts reused")
+        record("hotpath", compiled=stats.compiled_units, fallbacks=stats.fallbacks,
+               reads_without_model=stats.steps_without_model,
+               contracts_reused=provider.reused, reasons=stats.reasons)
     if ttfts:
         ordered = sorted(ttfts)
         print(f"model calls           {len(ttfts)}")
@@ -181,6 +192,8 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--model", default=FAST_MODEL)
     run.add_argument("--limit", type=int, help="handle at most this many invoices")
     run.add_argument("--events", help="append run events to this JSON-lines file")
+    run.add_argument("--no-hotpath", action="store_true",
+                     help="always use native tool calling; never compile repeated sequences")
     run.add_argument("--kill-flag", help="if this file exists, exit right after the next "
                                          "payment is sent")
     run.set_defaults(fn=cmd_run)

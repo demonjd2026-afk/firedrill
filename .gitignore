@@ -16,3 +16,4 @@ dist/
 .vscode/
 state/
 node_modules/
+_to_delete/

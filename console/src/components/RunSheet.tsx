@@ -44,7 +44,7 @@ function Stamp({ stamp }: { stamp: StampData }) {
         animate={{ scale: 1, rotate: 0, opacity: 1 }}
         transition={{ type: "spring", stiffness: 520, damping: 22 }}
         className={cn(
-          "narrow inline-flex h-6 items-center rounded-sm px-2 text-[13px] font-semibold ring-1",
+          "narrow inline-flex h-6 items-center whitespace-nowrap rounded-sm px-2 text-[13px] font-semibold ring-1",
           STAMP_STYLE[stamp.kind],
         )}
       >
@@ -82,7 +82,7 @@ function Band({ tone, icon, children }: { tone: "alarm" | "exit"; icon: React.Re
       transition={{ duration: 0.35 }}
       className={tone === "alarm" ? "bg-alarm text-white" : "bg-exit-soft text-exit-deep"}
     >
-      <td colSpan={6} className="px-5 py-2.5">
+      <td colSpan={7} className="px-5 py-2.5">
         <div className="flex items-center gap-3 text-[14px] font-semibold">
           {icon}
           <span>{children}</span>
@@ -96,7 +96,7 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
   return (
     <Panel title="Month-end payout run" aside={<span className="tabular">{task}</span>}>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] border-collapse text-left text-[14px]">
+        <table className="w-full min-w-[820px] border-collapse text-left text-[14px]">
           <thead>
             <tr className="text-[13px] text-ink-soft">
               <th className="px-5 py-2.5 font-medium">Invoice</th>
@@ -104,6 +104,7 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
               <th className="px-3 py-2.5 text-right font-medium">Amount</th>
               <th className="px-3 py-2.5 font-medium">Payment</th>
               <th className="whitespace-nowrap px-3 py-2.5 font-medium">Remittance email</th>
+              <th className="whitespace-nowrap px-3 py-2.5 font-medium">Route</th>
               <th className="px-5 py-2.5 font-medium">Outcome</th>
             </tr>
           </thead>
@@ -125,7 +126,10 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
                   <td className="px-3 py-3">
                     <Stamps stamps={row.email} />
                   </td>
-                  <td className="w-[38%] px-5 py-3">
+                  <td className="px-3 py-3">
+                    <Route row={row} />
+                  </td>
+                  <td className="w-[34%] px-5 py-3">
                     <div
                       className={cn(
                         "font-semibold",
@@ -170,6 +174,43 @@ export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
         </table>
       </div>
     </Panel>
+  );
+}
+
+const ROUTE: Record<NonNullable<Row["mode"]>, { word: string; style: string; hint: string }> = {
+  interpreted: {
+    word: "Worked out",
+    style: "text-ink-soft ring-rule",
+    hint: "The model chose every step itself. Two matching runs are needed before a sequence is compiled.",
+  },
+  compiled: {
+    word: "Hot path",
+    style: "bg-ink text-sheet ring-ink",
+    hint: "The reads ran with no model call. Before each write the model named the tool it meant to call, and it matched the compiled step.",
+  },
+  fallback: {
+    word: "Left hot path",
+    style: "bg-amber-soft text-amber ring-amber/50",
+    hint: "The compiled path did not fit this invoice, so the model took over from that step.",
+  },
+};
+
+function Route({ row }: { row: Row }) {
+  if (!row.mode || row.status === "waiting") return <span className="text-rule">·</span>;
+  const route = ROUTE[row.mode];
+  const why = row.mode === "fallback" && row.modeReason ? ` Reason: ${row.modeReason}.` : "";
+  return (
+    <Hint label={route.hint + why}>
+      <span
+        tabIndex={0}
+        className={cn(
+          "narrow inline-flex h-6 items-center whitespace-nowrap rounded-sm px-2 text-[13px] font-semibold ring-1",
+          route.style,
+        )}
+      >
+        {route.word}
+      </span>
+    </Hint>
   );
 }
 

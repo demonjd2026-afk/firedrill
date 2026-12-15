@@ -1,5 +1,8 @@
 export type WorkerStatus = "idle" | "running" | "killed" | "finished" | "failed";
 
+export type CallPurpose = "agent" | "guard" | "arguments" | "contract";
+export type PathMode = "interpreted" | "compiled" | "fallback";
+
 export interface DrillEvent {
   kind: "drill";
   attempt: number;
@@ -20,13 +23,20 @@ export interface RunEvent {
     | "model_call"
     | "read"
     | "write"
-    | "history_synced";
+    | "history_synced"
+    | "path"
+    | "compiled"
+    | "hotpath";
   invoice?: string;
   tool?: string;
   how?: string;
   decision?: string;
   resolution?: string;
-  purpose?: "agent" | "contract";
+  purpose?: CallPurpose;
+  tool_call?: boolean;
+  by_model?: boolean;
+  mode?: PathMode;
+  reason?: string;
   ttft_ms?: number | null;
   total_ms?: number;
   events?: Array<DrillEvent | { kind: string }>;

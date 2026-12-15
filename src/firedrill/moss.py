@@ -66,6 +66,7 @@ class MossClient:
         self.timeout = timeout
         self._conn: http.client.HTTPSConnection | None = None
         self.calls: list[Reply] = []
+        self.rate_limit_waits = 0
 
     # -- connection ---------------------------------------------------------
 
@@ -120,7 +121,9 @@ class MossClient:
         payload = json.dumps(body)
 
         last_error: Exception | None = None
-        for attempt in (1, 2):  # one retry on a dropped keep-alive connection
+        attempt = waits = 0
+        while attempt < 2:  # one retry on a dropped keep-alive connection
+            attempt += 1
             reused = self._conn is not None
             try:
                 if self._conn is None:
@@ -128,6 +131,15 @@ class MossClient:
                 started = time.perf_counter()
                 self._conn.request("POST", PATH, body=payload, headers=headers)
                 response = self._conn.getresponse()
+                if response.status == 429 and waits < 8:
+                    # Over the per-minute request limit: wait and send again. The
+                    # wait is not part of the measured time, which restarts.
+                    response.read()
+                    waits += 1
+                    attempt -= 1
+                    self.rate_limit_waits += 1
+                    time.sleep(2.0)
+                    continue
                 if response.status != 200:
                     detail = response.read().decode("utf-8", "replace")[:500]
                     self.close()

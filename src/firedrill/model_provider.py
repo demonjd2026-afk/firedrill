@@ -100,15 +100,27 @@ def _extract_json(text: str) -> dict:
 class ModelContractProvider:
     """Callable contract provider backed by a Moss Inference model."""
 
-    def __init__(self, client: MossClient, model: str = FAST_MODEL, use_schema: bool = True):
+    def __init__(self, client: MossClient, model: str = FAST_MODEL, use_schema: bool = True,
+                 reuse: bool = False, nonce: str = ""):
         self.client = client
         self.model = model
         self.use_schema = use_schema
+        self.reuse = reuse
+        self.nonce = nonce
         self.log: list[dict] = []
-        self._cache: dict[str, dict] = {}
+        self.reused = 0
+        self._shapes: dict[str, dict] = {}
 
     def __call__(self, spec: ToolSpec, args: dict[str, Any], effect_id: str,
                  feedback: str | None, attempt: int) -> dict[str, Any]:
+        # A contract that passed the drill for this tool is reused as a shape:
+        # its literal values are swapped for this write's. The gate drills it
+        # again, and a failed drill comes back here with feedback.
+        if attempt > 1:
+            self._shapes.pop(spec.tool, None)
+        elif self.reuse and spec.tool in self._shapes:
+            self.reused += 1
+            return _fill(self._shapes[spec.tool], args, effect_id)
         prompt = (
             f"The write about to be sent:\n"
             f"tool: {spec.tool}\n"
@@ -118,6 +130,8 @@ class ModelContractProvider:
         if feedback:
             prompt += (f"\nYour previous contract failed the drill: {feedback}\n"
                        f"Write a corrected contract.\n")
+        if self.nonce:
+            prompt += f"\n(Internal trace id {self.nonce}. Never mention or use it.)\n"
         reply = self.client.respond(
             prompt, instructions=INSTRUCTIONS, model=self.model,
             schema=CONTRACT_SCHEMA if self.use_schema else None,
@@ -138,4 +152,31 @@ class ModelContractProvider:
         except (ValueError, KeyError, TypeError) as exc:
             raise ContractError(f"model output was not a valid contract ({exc})") from exc
         entry["contract"] = contract
+        if self.reuse:
+            self._shapes[spec.tool] = _shape(contract, args, effect_id)
         return contract
+
+
+def _shape(value: Any, args: dict[str, Any], effect_id: str) -> Any:
+    """Replace this write's literal values in a contract with named holes."""
+    if isinstance(value, dict):
+        return {k: _shape(v, args, effect_id) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shape(v, args, effect_id) for v in value]
+    if value == effect_id:
+        return "$effect_id"
+    if isinstance(value, (str, int)) and not isinstance(value, bool):
+        for name, held in args.items():
+            if type(held) is type(value) and held == value and str(value) not in ("", "0", "1"):
+                return {"$arg": name}
+    return value
+
+
+def _fill(value: Any, args: dict[str, Any], effect_id: str) -> Any:
+    if isinstance(value, dict):
+        if set(value) == {"$arg"}:
+            return args.get(value["$arg"])
+        return {k: _fill(v, args, effect_id) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fill(v, args, effect_id) for v in value]
+    return value

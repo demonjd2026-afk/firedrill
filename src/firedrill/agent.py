@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .gate import DrillFailed, Gate, NeedsHuman
 from .history import DecisionLog
+from .hotpath import ARGS_PROMPT, GUARD_PROMPT, SLOT_PROMPT, HotPath
 from .moss import FAST_MODEL, MossClient
 from .services import ServiceError
 
@@ -34,8 +36,9 @@ Policy:
 2. If the invoice amount is less than or equal to the amount the purchase order approved,
    pay it in full with payments_pay, then send the vendor contact an email with the subject
    "Remittance advice" stating the invoice number and the amount paid.
-3. If the invoice amount is greater than the approved amount, do not pay. Create a calendar
-   event on 2027-01-05 titled "Follow up on held invoice <invoice> (<vendor>)".
+3. If the invoice amount is greater than the approved amount, or the purchase order cannot
+   be found, do not pay. Create a calendar event on 2027-01-05 titled
+   "Follow up on held invoice <invoice> (<vendor>)".
 4. When you are done, reply with one sentence that starts with "Paid" or "Held" and gives
    the reason with the figures you compared. Amounts are in paise; 100 paise = 1 rupee.
 
@@ -65,6 +68,8 @@ TOOLS = [
         {"title": _S, "day": _S}),
 ]
 TOOL_NAMES = {t["name"]: t["name"].replace("_", ".", 1) for t in TOOLS}
+TOOL_LIST = "\n".join(f"- {t['name']}({', '.join(t['parameters']['properties'])}): "
+                      f"{t['description']}" for t in TOOLS)
 
 
 @dataclass
@@ -76,6 +81,9 @@ class InvoiceResult:
     ttft_ms: list[float] = field(default_factory=list)
     turns: int = 0
     stopped: str = ""
+    mode: str = "interpreted"   # interpreted | compiled | fallback
+    mode_reason: str = ""
+    named: str = ""             # a tool the guard named that no compiled path covers
 
 
 Listener = Callable[[str, dict], None]
@@ -83,13 +91,21 @@ Listener = Callable[[str, dict], None]
 
 class Agent:
     def __init__(self, task_id: str, client: MossClient, gate: Gate, log: DecisionLog,
-                 model: str = FAST_MODEL, listener: Listener | None = None):
+                 model: str = FAST_MODEL, listener: Listener | None = None,
+                 hotpath: HotPath | None = None, nonce: str | None = None):
         self.task_id = task_id
         self.client = client
         self.gate = gate
         self.log = log
         self.model = model
         self.emit = listener or (lambda kind, data: None)
+        self.hotpath = hotpath
+        # Moss returns a stored reply for a request it has seen before. A value
+        # unique to this process keeps every measured call a real generation.
+        self.nonce = secrets.token_hex(4) if nonce is None else nonce
+        self.instructions = INSTRUCTIONS + (
+            f"\n\n(Internal trace id {self.nonce}. Never mention or use it.)"
+            if self.nonce else "")
 
     def open_invoices(self) -> list[str]:
         items = self.gate.read("erp.list_open_invoices", {})["items"]
@@ -112,46 +128,143 @@ class Agent:
             {"role": "user", "content": f"Handle invoice {invoice}."}]
         self.emit("invoice_started", {"invoice": invoice})
 
+        trace: list[dict] = []
+        if self.hotpath is not None:
+            result.mode, result.mode_reason = self.hotpath.run(
+                self, invoice, conversation, result, trace)
+            if result.mode != "interpreted":
+                self.emit("path", {"invoice": invoice, "mode": result.mode,
+                                   "reason": result.mode_reason})
+
+        finished = False
+        expect_done = result.mode == "compiled"   # the compiled path ran to its end
         for _turn in range(MAX_TURNS):
-            reply = self.client.respond(conversation, instructions=INSTRUCTIONS,
-                                        model=self.model, tools=TOOLS, max_output_tokens=400)
-            result.turns += 1
-            if reply.ttft_ms is not None:
-                result.ttft_ms.append(reply.ttft_ms)
-            self.emit("model_call", {"invoice": invoice, "ttft_ms": reply.ttft_ms,
-                                     "total_ms": reply.total_ms})
-            calls = reply.function_calls
-            if not calls:
-                result.decision = reply.text.strip() or "No decision text returned."
-                break
-            for call in calls:
-                conversation.append({"type": "function_call", "call_id": call["call_id"],
-                                     "name": call["name"], "arguments": call["arguments"]})
-                output = self._execute(call, result)
-                conversation.append({"type": "function_call_output",
-                                     "call_id": call["call_id"],
-                                     "output": json.dumps(output)})
             if result.stopped:
                 result.decision = f"Stopped for a person: {result.stopped}"
                 break
+            if (self.hotpath is not None and not expect_done
+                    and self._streamed_step(conversation, result, trace)):
+                continue
+            expect_done = False
+            # Native tool calling. With the hot path on, this is reached for the final
+            # sentence, and for a tool call only if the streamed form was unusable.
+            reply = self._ask(conversation, result, "agent", 400, tools=TOOLS)
+            calls = reply.function_calls
+            if not calls:
+                result.decision = reply.text.strip() or "No decision text returned."
+                finished = True
+                break
+            for call in calls:
+                try:
+                    args = json.loads(call["arguments"] or "{}")
+                except json.JSONDecodeError:
+                    args = None
+                self.replay_step(call["name"], args, conversation, result, trace,
+                                 call_id=call["call_id"], raw=call["arguments"], by_model=True)
         else:
             result.decision = "Stopped: the turn limit was reached without a decision."
 
+        if self.hotpath is not None and finished and self.hotpath.learn(invoice, trace):
+            self.emit("compiled", {"invoice": invoice,
+                                   "steps": [step["tool"] for step in trace]})
+
         self.log.record(self.task_id, invoice, result.decision, {
             "evidence": result.evidence, "actions": result.actions,
-            "ttft_ms": result.ttft_ms, "turns": result.turns})
+            "ttft_ms": result.ttft_ms, "turns": result.turns, "mode": result.mode})
         self.emit("invoice_done", {"invoice": invoice, "decision": result.decision,
-                                   "actions": result.actions})
+                                   "actions": result.actions, "mode": result.mode})
         return result
 
-    def _execute(self, call: dict, result: InvoiceResult) -> dict:
-        tool = TOOL_NAMES.get(call["name"])
+    # -- model calls ---------------------------------------------------------
+
+    def _ask(self, conversation: list[dict], result: InvoiceResult, purpose: str,
+             max_tokens: int, tools: list[dict] | None = None,
+             instructions: str | None = None):
+        reply = self.client.respond(conversation, instructions=instructions or self.instructions,
+                                    model=self.model, tools=tools, max_output_tokens=max_tokens)
+        result.turns += 1
+        if reply.ttft_ms is not None:
+            result.ttft_ms.append(reply.ttft_ms)
+        self.emit("model_call", {"invoice": result.invoice, "ttft_ms": reply.ttft_ms,
+                                 "total_ms": reply.total_ms, "purpose": purpose,
+                                 "tool_call": bool(reply.function_calls)})
+        return reply
+
+    def _streamed_step(self, conversation: list[dict], result: InvoiceResult,
+                       trace: list[dict]) -> bool:
+        """One tool call made as streamed text: the model names the tool, then writes
+        its arguments as JSON. Moss streams text from the first token but returns a
+        native tool call whole, so this is what the operator sees start sooner.
+        Returns False when the model names no tool or the arguments do not fit the
+        tool's schema; the caller then uses native tool calling."""
+        name, result.named = result.named or self.name_next_tool(conversation, result), ""
+        spec = next((t for t in TOOLS if t["name"] == name), None)
+        if spec is None:
+            return False
+        properties = spec["parameters"]["properties"]
+        reply = self._ask(
+            self._aside(conversation, ARGS_PROMPT.format(tool=name, keys=", ".join(properties))),
+            result, "arguments", 300, instructions=self._with_tools())
         try:
-            args = json.loads(call["arguments"] or "{}")
-        except json.JSONDecodeError:
+            text = reply.text.strip()
+            args = json.loads(text[text.index("{"):text.rindex("}") + 1])
+        except ValueError:
+            return False
+        kinds = {"string": str, "integer": int}
+        if set(args) != set(properties) or any(
+                type(args[k]) is not kinds[v["type"]] for k, v in properties.items()):
+            return False
+        self.replay_step(name, args, conversation, result, trace, by_model=True)
+        return True
+
+    def _with_tools(self) -> str:
+        return self.instructions + "\n\nTools:\n" + TOOL_LIST
+
+    def _aside(self, conversation: list[dict], question: str) -> list[dict]:
+        return conversation + [{"role": "user", "content": question}]
+
+    def name_next_tool(self, conversation: list[dict], result: InvoiceResult) -> str:
+        """The guard: the model names its next tool in streamed text."""
+        reply = self._ask(
+            self._aside(conversation, GUARD_PROMPT.format(names=", ".join(TOOL_NAMES))),
+            result, "guard", 12, instructions=self._with_tools())
+        words = reply.text.strip().strip("`\"'.() ").split()
+        return words[0].strip("`\"'.(),") if words else ""
+
+    def write_argument(self, conversation: list[dict], result: InvoiceResult, tool: str,
+                       arg: str, examples: list[str]) -> str:
+        reply = self._ask(
+            self._aside(conversation, SLOT_PROMPT.format(
+                tool=tool, arg=arg, examples=json.dumps(examples))),
+            result, "arguments", 200, instructions=self._with_tools())
+        return reply.text.strip()
+
+    # -- tool calls ----------------------------------------------------------
+
+    @staticmethod
+    def is_write(name: str) -> bool:
+        return not name.startswith("erp_")
+
+    def replay_step(self, name: str, args: dict | None, conversation: list[dict],
+                    result: InvoiceResult, trace: list[dict], call_id: str | None = None,
+                    raw: str | None = None, by_model: bool = False) -> dict:
+        """Run one tool call and append it to the conversation, whoever chose it."""
+        call_id = call_id or f"call_{secrets.token_hex(8)}"
+        conversation.append({"type": "function_call", "call_id": call_id, "name": name,
+                             "arguments": raw if raw is not None else json.dumps(args)})
+        output = self._execute(name, args, result, by_model=by_model)
+        conversation.append({"type": "function_call_output", "call_id": call_id,
+                             "output": json.dumps(output)})
+        trace.append({"tool": name, "args": args or {}, "output": output})
+        return output
+
+    def _execute(self, name: str, args: dict | None, result: InvoiceResult,
+                 by_model: bool = True) -> dict:
+        tool = TOOL_NAMES.get(name)
+        if args is None:
             return {"error": "arguments were not valid JSON"}
         if tool is None:
-            return {"error": f"unknown tool {call['name']}"}
+            return {"error": f"unknown tool {name}"}
         try:
             if self.gate.world.is_write(tool):
                 before = len(self.gate.events)
@@ -162,12 +275,13 @@ class Agent:
                             or e["kind"].startswith("recovered")), "sent")
                 result.actions.append(f"{tool} {_brief(args)} [{how}]")
                 self.emit("write", {"invoice": result.invoice, "tool": tool, "args": args,
-                                    "how": how, "events": events})
+                                    "how": how, "events": events, "by_model": by_model})
                 return output
             output = self.gate.read(tool, args)
             for item in output.get("items", []):
                 result.evidence.append(f"{tool}: {json.dumps(item)}")
-            self.emit("read", {"invoice": result.invoice, "tool": tool, "args": args})
+            self.emit("read", {"invoice": result.invoice, "tool": tool, "args": args,
+                               "by_model": by_model})
             return output
         except (DrillFailed, NeedsHuman) as exc:
             result.stopped = str(exc)

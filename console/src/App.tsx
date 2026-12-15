@@ -48,11 +48,12 @@ export default function App() {
   return (
     <Shell>
       <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
-        <div className="max-w-[60ch]">
+        <div className="max-w-[72ch]">
           <h1 className="wide text-[40px] font-extrabold leading-none tracking-tight">Firedrill</h1>
           <p className="mt-3 text-[17px] leading-snug text-ink-soft">
-            An agent that rehearses crash recovery before every payment, email and booking. Kill it
-            mid-payment and watch it resume without paying twice.
+            An agent that rehearses crash recovery before every payment, email and booking, and
+            stops asking the model for steps it has already worked out twice. Kill it mid-payment
+            and watch it resume without paying twice.
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -91,27 +92,31 @@ export default function App() {
         {statusSentence(snapshot, rows)}
       </p>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_390px]">
-        <div className="grid min-w-0 gap-6">
+      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px] 3xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_420px]">
+        <div className="min-w-0 xl:col-start-1 xl:row-start-1">
           <RunSheet rows={rows} task={snapshot.task} />
+        </div>
+        <div className="min-w-0 xl:col-start-1 xl:row-start-2 3xl:col-start-2 3xl:row-start-1">
           <LedgerTable entries={snapshot.ledger} />
         </div>
-        <aside className="grid content-start gap-6">
+        <aside className="grid min-w-0 content-start gap-6 md:grid-cols-2 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:grid-cols-1 3xl:col-start-3 3xl:row-span-1">
           <FirstToken snapshot={snapshot} />
           <Records snapshot={snapshot} />
-          <AskAgent asks={snapshot.asks} />
+          <div className="md:col-span-2 xl:col-span-1">
+            <AskAgent asks={snapshot.asks} />
+          </div>
         </aside>
       </div>
 
       <footer className="mt-10 text-[13.5px] leading-relaxed text-ink-soft">
         Every model call runs on Moss Inference with <span className="tabular">moss/fastlane-1</span>.
         Time to first token is measured on the console server, from sending the request to the first
-        streamed token. Payments, emails and calendar events are sandboxed services, not real money.
+        streamed token. Each run sends a fresh trace value, so no call is answered from a cache. Payments, emails and calendar events are sandboxed services, not real money.
       </footer>
     </Shell>
   );
 }
 
 function Shell({ children }: { children?: React.ReactNode }) {
-  return <main className="mx-auto max-w-[1380px] px-5 pb-14 pt-9 sm:px-8">{children}</main>;
+  return <main className="w-full px-5 pb-14 pt-9 sm:px-8 2xl:px-12">{children}</main>;
 }

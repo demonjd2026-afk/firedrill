@@ -43,7 +43,7 @@ export function LedgerTable({ entries }: { entries: LedgerEntry[] }) {
           Nothing recorded yet. Start the run to see each write land here before it reaches a service.
         </p>
       ) : (
-        <div className="max-h-[420px] overflow-auto">
+        <div className="max-h-[420px] overflow-auto 3xl:max-h-[calc(100vh-15rem)]">
           <table className="w-full min-w-[720px] border-collapse text-left text-[14px]">
             <thead className="sticky top-0 bg-sheet text-[13px] text-ink-soft">
               <tr>
@@ -51,7 +51,7 @@ export function LedgerTable({ entries }: { entries: LedgerEntry[] }) {
                 <th className="px-3 py-2.5 font-medium">Write</th>
                 <th className="px-3 py-2.5 font-medium">For</th>
                 <th className="px-3 py-2.5 font-medium">State</th>
-                <th className="px-3 py-2.5 font-medium">How it was settled</th>
+                <th className="whitespace-nowrap px-3 py-2.5 font-medium">How it was settled</th>
                 <th className="px-5 py-2.5 font-medium">Undo</th>
               </tr>
             </thead>
@@ -71,7 +71,7 @@ export function LedgerTable({ entries }: { entries: LedgerEntry[] }) {
                       {STATE_WORD[entry.state]}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 text-ink-soft">{how(entry)}</td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-ink-soft">{how(entry)}</td>
                   <td className="whitespace-nowrap px-5 py-2.5 text-ink-soft">
                     {entry.reversible ? "Rehearsed" : "None exists"}
                   </td>
