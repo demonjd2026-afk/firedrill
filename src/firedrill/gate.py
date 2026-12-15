@@ -46,6 +46,10 @@ class NeedsHuman(Exception):
     """The write cannot proceed without a person's decision."""
 
 
+class PolicyBlocked(Exception):
+    """A deterministic rule refused the write before anything was drilled or sent."""
+
+
 class ContractProvider(Protocol):
     def __call__(self, spec: ToolSpec, args: dict[str, Any], effect_id: str,
                  feedback: str | None, attempt: int) -> dict[str, Any]: ...
@@ -56,11 +60,16 @@ CrashHook = Callable[[str, str], None]
 
 class Gate:
     def __init__(self, world: World, ledger: Ledger, provider: ContractProvider,
-                 allow_irreversible: bool = True, crash_hook: CrashHook | None = None):
+                 allow_irreversible: bool = True, crash_hook: CrashHook | None = None,
+                 policy: Callable[[str, dict[str, Any], str], str | None] | None = None):
         self.world = world
         self.ledger = ledger
         self.provider = provider
         self.allow_irreversible = allow_irreversible
+        # policy(tool, args, scope) returns a reason to refuse the write, or None. It is
+        # plain code reading the services: whatever the model was told or talked into,
+        # a write that breaks a rule here is never drilled, recorded or sent.
+        self.policy = policy
         self.crash_hook = crash_hook or (lambda point, effect_id: None)
         self.events: list[dict] = []
 
@@ -87,6 +96,12 @@ class Gate:
             if resolved["state"] != CONFIRMED:
                 raise NeedsHuman(f"{effect_id}: {resolved['resolution']}")
             return resolved["result"]
+
+        if self.policy is not None:
+            refusal = self.policy(tool, args, scope)
+            if refusal:
+                self._event("blocked", effect_id, tool, reason=refusal)
+                raise PolicyBlocked(f"blocked by policy: {refusal}")
 
         request = dict(args)
         request[spec.effect_field] = effect_id

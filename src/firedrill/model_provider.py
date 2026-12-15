@@ -45,6 +45,17 @@ names from the catalogue. Omit arguments you do not need.
 Tool catalogue:
 {TOOL_CATALOGUE}"""
 
+# The same instructions with the two hints removed: nothing says that similar records
+# may already exist, or that the write carries an effect ID. Used only by
+# scripts/contract_challenge.py, to see whether the drill catches the contracts a
+# model writes when it is not told what to watch for.
+PLAIN_INSTRUCTIONS = INSTRUCTIONS.replace(
+    f"""  It must return count 0 before the write is sent, even if similar records from
+  earlier runs already exist. The runtime has embedded a unique effect ID in the
+  write. Use the literal string {EFFECT_PLACEHOLDER} as an argument value to refer to it.
+""", "")
+assert PLAIN_INSTRUCTIONS != INSTRUCTIONS
+
 _ARGS = {
     "type": "array",
     "items": {
@@ -101,12 +112,13 @@ class ModelContractProvider:
     """Callable contract provider backed by a Moss Inference model."""
 
     def __init__(self, client: MossClient, model: str = FAST_MODEL, use_schema: bool = True,
-                 reuse: bool = False, nonce: str = ""):
+                 reuse: bool = False, nonce: str = "", hints: bool = True):
         self.client = client
         self.model = model
         self.use_schema = use_schema
         self.reuse = reuse
         self.nonce = nonce
+        self.hints = hints
         self.log: list[dict] = []
         self.reused = 0
         self._shapes: dict[str, dict] = {}
@@ -125,15 +137,18 @@ class ModelContractProvider:
             f"The write about to be sent:\n"
             f"tool: {spec.tool}\n"
             f"arguments: {json.dumps(args)}\n"
-            f"The effect ID {effect_id} is carried in the argument '{spec.effect_field}'.\n"
         )
+        if self.hints:
+            prompt += (f"The effect ID {effect_id} is carried in the argument "
+                       f"'{spec.effect_field}'.\n")
         if feedback:
             prompt += (f"\nYour previous contract failed the drill: {feedback}\n"
                        f"Write a corrected contract.\n")
         if self.nonce:
             prompt += f"\n(Internal trace id {self.nonce}. Never mention or use it.)\n"
         reply = self.client.respond(
-            prompt, instructions=INSTRUCTIONS, model=self.model,
+            prompt, instructions=INSTRUCTIONS if self.hints else PLAIN_INSTRUCTIONS,
+            model=self.model,
             schema=CONTRACT_SCHEMA if self.use_schema else None,
             schema_name="recovery_contract", max_output_tokens=400)
         entry = {"tool": spec.tool, "attempt": attempt, "ttft_ms": reply.ttft_ms,

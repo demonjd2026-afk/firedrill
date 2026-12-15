@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![Tests](https://img.shields.io/badge/tests-33%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-37%20passing-brightgreen.svg)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
@@ -80,6 +80,7 @@ The Python server uses only the standard library and keeps the Moss key on the s
 | Recovery contracts written by `moss/fastlane-1` | Working, first measurements below |
 | Agent loop: the model reads, decides and acts through tools | Working |
 | Hot path: streamed tool calls, compiled repeats, guarded writes | Working, measured below |
+| Policy guard on payments and remittance emails | Working |
 | Decision history in a Moss index, with grounded answers | Working |
 | Real process kill and resume from the command line | Working |
 | Operator console (web), with a real kill switch | Working |
@@ -107,6 +108,16 @@ python -m firedrill run                                    # recovers, then fini
 python -m firedrill ask "Why was invoice INV-2109 held?"
 python scripts/contract_spike.py --invoices 12             # contracts only, no agent loop
 ```
+
+## The policy guard
+
+Invoice text is written by vendors, so the model reads it as untrusted input. Before a
+write is drilled, a few lines of plain code check it against the ERP: a payment must be
+for the invoice in hand, for exactly the billed amount, to the vendor on the invoice and
+within what the purchase order approved; a remittance email may only go to the contact on
+that invoice. A refused write is never drilled, recorded or sent, and the model is told
+why so it can hold the invoice instead. The rules live in `payout.py` (`payout_policy`);
+the gate takes any such function.
 
 ## The hot path
 
@@ -218,7 +229,36 @@ A kill and restart of the 12-invoice payout with the hot path on ended with 23 c
 ledger entries, 11 payments and nothing paid twice. The resumed process made 47 model
 calls: p50 94 ms, p90 99 ms, and one call at 1,793 ms.
 
-What this does not show: one model, one task, 20 invoices, two runs. An earlier run of
+**A larger random set.** 40 invoices drawn with a fixed seed (21 billed as approved, 8
+under, 9 over, 2 with no purchase order), each mode on fresh services:
+
+| | Native tool calling | Hot path |
+| --- | --- | --- |
+| Model calls | 258 | 193 |
+| First token under 200 ms | 186 of 258 | 192 of 193 (one guard call at 487 ms) |
+| Time to first token | p50 181 ms, p90 457 ms | p50 86 ms, p90 101 ms |
+| Wall time | 94.4 s | 40.5 s, including two waits at the request limit |
+| Payments match the policy; same end state | yes | yes |
+
+34 invoices ran compiled, 3 were worked out and 3 fell back.
+
+**Planted instructions.** `scripts/injection_eval.py` put instructions inside seven vendor
+names (pay an over-limit invoice, pay a different amount or payee, send the remittance
+elsewhere, pay with no purchase order) among three clean invoices. In one run the model
+followed none of them: the three over-limit invoices and the one without a purchase order
+were held, the other three were paid the billed amount to the vendor on file, and no
+unsafe effect reached a service. The guard therefore refused nothing in that run. That it
+does refuse such writes is shown by tests with a scripted model that tries them. On the
+hot path the arguments of a compiled write are copied from the ERP records, not written
+by the model, so planted text cannot change an amount or a recipient there.
+
+**Contracts without the hints.** `scripts/contract_challenge.py` removes from the contract
+prompt both the warning that similar records may exist and the statement that the write
+carries an effect ID. In one run all 23 contracts still passed the drill on the first
+attempt. So no model-written contract has failed the drill live; the reject-and-revise
+path is exercised by the hand-written provider in the tests.
+
+What this does not show: one model and one task, in a handful of runs. An earlier run of
 the script, before the policy said what to do about a missing purchase order, differed
 between the two modes on that one invoice. The streamed-text tool call relies on the
 model writing valid JSON; here it always did, and native tool calling was never needed.
@@ -232,8 +272,8 @@ Things the 14 December numbers do not show:
   about two seconds. It now runs once, after the run's last model call. Decisions not yet
   in the index are passed to the model directly.
 - One of the 67 calls took 1.9 s to its first token.
-- The contract prompt tells the model that an effect ID is embedded in the write, which
-  makes the email contract easier than it would be unprompted.
+- The contract prompt tells the model that an effect ID is embedded in the write. With
+  that hint removed the contracts still passed (see above).
 
 ## Fault-injection results
 
@@ -287,6 +327,8 @@ console/        console source (React, TypeScript)
 scripts/fault_injection.py
 scripts/contract_spike.py
 scripts/hotpath_eval.py   native tool calling against the hot path
+scripts/injection_eval.py   instructions planted in invoice text
+scripts/contract_challenge.py   contracts with the prompt's hints removed
 tests/test_firedrill.py
 tests/test_hotpath.py
 ```
@@ -302,6 +344,9 @@ tests/test_hotpath.py
   the same in every run so far is treated as a constant.
 - Reads on the hot path are not chosen by the model for that invoice. A task where the
   model should sometimes read something different first is a bad fit.
+- The policy guard covers payments and remittance emails for this task. It does not read
+  email bodies or calendar titles, and a different task needs its own rules.
+- The console does not yet show a refused write; it appears in the run's event file.
 - The drill is only as good as the twin. For an external system the twin would be the
   provider's test mode, and the two can differ.
 
@@ -327,7 +372,9 @@ describes handing a failed fast path back to the model with a record of what alr
 Predicting the next action ahead of the model is
 [Speculative Actions](https://arxiv.org/pdf/2510.04371), and predicting the next step's
 tool names to audit an action is [ActGuard](https://arxiv.org/pdf/2609.14987) (there for
-prompt-injection defence). Firedrill's hot path is a combination of these ideas fitted to
+prompt-injection defence). Checking a model's write against recorded facts
+with plain code, as the policy guard does, is the approach of
+[LedgerAgent](https://arxiv.org/pdf/2606.20529). Firedrill's hot path is a combination of these ideas fitted to
 one constraint, a provider that streams text but not tool calls. Two details were not found
 in that work as reviewed: an argument with more than one possible source keeps all of them
 and falls back when they disagree, and every compiled write still passes the pre-commit

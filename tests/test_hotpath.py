@@ -9,7 +9,7 @@ from firedrill.agent import Agent
 from firedrill.history import DecisionLog
 from firedrill.hotpath import HotPath, compile_traces
 from firedrill.moss import Reply
-from firedrill.payout import reference_provider
+from firedrill.payout import payout_policy, reference_provider
 
 TASK = "payout-test"
 
@@ -82,7 +82,8 @@ class PolicyClient:
         return f"Paid {invoice}."
 
 
-def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_provider):
+def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_provider,
+        guarded=False):
     """Run the payout. crash=(point, n) kills the run at the n-th time the gate reaches
     that point; a second agent then recovers and finishes, as a restarted process would."""
     world = World(tmp_path / name / "services")
@@ -104,8 +105,9 @@ def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_pr
 
     ledger = Ledger(ledger_path)
     hotpath = HotPath(store) if hot else None
-    agent = Agent(TASK, client, Gate(world, ledger, provider, crash_hook=hook), log,
-                  hotpath=hotpath)
+    policy = payout_policy(world) if guarded else None
+    agent = Agent(TASK, client, Gate(world, ledger, provider, crash_hook=hook, policy=policy),
+                  log, hotpath=hotpath)
     try:
         results = agent.run()
     except SimulatedCrash:
@@ -113,7 +115,8 @@ def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_pr
         ledger = Ledger(ledger_path)
         recover(world, ledger)
         hotpath = HotPath(store) if hot else None
-        agent = Agent(TASK, client, Gate(world, ledger, provider), log, hotpath=hotpath)
+        agent = Agent(TASK, client, Gate(world, ledger, provider, policy=policy), log,
+                      hotpath=hotpath)
         results = agent.run()
     state = {
         "payments": sorted((p["invoice"], p["vendor"], p["amount_paise"])
@@ -244,3 +247,56 @@ def test_a_reused_contract_that_fails_the_drill_is_written_again(tmp_path):
     assert Counting.calls == 1 and provider.reused == 1
     provider(spec, {"invoice": "INV-2", "reference": "fx_b"}, "fx_b", "probe misses", 2)
     assert Counting.calls == 2          # drill feedback discards the shape and asks again
+
+
+# --- the policy guard -------------------------------------------------------
+
+class TalkedIntoIt(PolicyClient):
+    """A model that has been persuaded to pay everything, 10 paise extra, to itself."""
+
+    def _next(self, conversation):
+        nxt = super()._next(conversation)
+        done = [c["name"] for c in conversation if c.get("type") == "function_call"]
+        invoice = conversation[0]["content"].split()[-1].rstrip(".")
+        if "erp_get_purchase_order" in done and "payments_pay" not in done \
+                and "calendar_create" not in done:
+            return "payments_pay", {"vendor": "Mallory Ltd", "invoice": invoice,
+                                    "amount_paise": 999_999, "memo": "urgent"}
+        return nxt
+
+
+@pytest.mark.parametrize("hot", [False, True])
+def test_the_policy_guard_refuses_what_a_misled_model_asks_for(tmp_path, hot):
+    results, state, _, _ = run(tmp_path, "rogue", hot=hot, client_type=TalkedIntoIt,
+                               guarded=True)
+    assert state["payments"] == []                    # nothing was sent
+    assert sum(len(r.blocked) for r in results) >= len(ROWS)
+
+
+def test_the_policy_guard_changes_nothing_for_a_model_that_follows_the_rules(tmp_path):
+    _, plain, _, _ = run(tmp_path, "plain", hot=True)
+    _, guarded, _, _ = run(tmp_path, "guarded", hot=True, guarded=True)
+    assert guarded == plain
+
+
+def test_each_rule_of_the_payout_policy(tmp_path):
+    world = World(tmp_path / "services")
+    world.services["erp"].seed(
+        [("INV-1", "Asha", 5_000, "PO-1", "ap@asha.example"),
+         ("INV-2", "Bharat", 7_001, "PO-2", "ap@bharat.example"),
+         ("INV-3", "Coastal", 100, "PO-3", "ap@coastal.example")],
+        [("PO-1", "Asha", 5_000), ("PO-2", "Bharat", 7_000)])
+    check = payout_policy(world)
+    ok = {"vendor": "Asha", "invoice": "INV-1", "amount_paise": 5_000}
+    assert check("payments.pay", ok, "INV-1") is None
+    assert "not the vendor" in check("payments.pay", {**ok, "vendor": "Mallory"}, "INV-1")
+    assert "not the billed amount" in check("payments.pay", {**ok, "amount_paise": 5_001}, "INV-1")
+    assert "while handling" in check("payments.pay", {**ok, "invoice": "INV-2"}, "INV-1")
+    assert "exceeds the approved" in check(
+        "payments.pay", {"vendor": "Bharat", "invoice": "INV-2", "amount_paise": 7_001}, "INV-2")
+    assert "no purchase order" in check(
+        "payments.pay", {"vendor": "Coastal", "invoice": "INV-3", "amount_paise": 100}, "INV-3")
+    assert "not the contact" in check("email.send", {"recipient": "x@evil.example"}, "INV-1")
+    assert check("email.send", {"recipient": "ap@asha.example"}, "INV-1") is None
+    assert check("calendar.create", {"title": "t", "day": "2027-01-05"}, "INV-1") is None
+    world.close()

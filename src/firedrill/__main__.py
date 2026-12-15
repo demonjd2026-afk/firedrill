@@ -27,7 +27,7 @@ from .hotpath import HotPath
 from .ledger import Ledger
 from .model_provider import ModelContractProvider
 from .moss import FAST_MODEL, MossClient, load_env
-from .payout import seed_world
+from .payout import payout_policy, seed_world
 from .services import World
 
 TASK = "payout-2026-12"
@@ -95,7 +95,8 @@ def cmd_run(args) -> None:
     hot = not args.no_hotpath and os.environ.get("FIREDRILL_HOTPATH", "1") != "0"
     nonce = os.urandom(4).hex()
     provider = ModelContractProvider(client, args.model, reuse=hot, nonce=nonce)
-    gate = Gate(world, ledger, provider, crash_hook=crash_hook)
+    gate = Gate(world, ledger, provider, crash_hook=crash_hook,
+                policy=payout_policy(world))
     seen = {"contracts": 0}
 
     def show(kind: str, data: dict) -> None:

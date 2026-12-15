@@ -19,7 +19,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .gate import DrillFailed, Gate, NeedsHuman
+from .gate import DrillFailed, Gate, NeedsHuman, PolicyBlocked
 from .history import DecisionLog
 from .hotpath import ARGS_PROMPT, GUARD_PROMPT, SLOT_PROMPT, HotPath
 from .moss import FAST_MODEL, MossClient
@@ -83,6 +83,7 @@ class InvoiceResult:
     stopped: str = ""
     mode: str = "interpreted"   # interpreted | compiled | fallback
     mode_reason: str = ""
+    blocked: list[str] = field(default_factory=list)   # writes the policy refused
     named: str = ""             # a tool the guard named that no compiled path covers
 
 
@@ -287,6 +288,12 @@ class Agent:
             self.emit("read", {"invoice": result.invoice, "tool": tool, "args": args,
                                "by_model": by_model})
             return output
+        except PolicyBlocked as exc:
+            # Not sent. The model is told why and can still hold the invoice.
+            result.blocked.append(f"{tool}: {exc}")
+            self.emit("blocked", {"invoice": result.invoice, "tool": tool, "args": args,
+                                  "reason": str(exc)})
+            return {"error": str(exc)}
         except (DrillFailed, NeedsHuman) as exc:
             result.stopped = str(exc)
             return {"error": str(exc)}
