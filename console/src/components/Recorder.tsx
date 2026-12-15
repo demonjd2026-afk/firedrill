@@ -96,9 +96,11 @@ export function Recorder({ snapshot }: { snapshot: Snapshot }) {
           </div>
           <div className="pointer-events-none absolute inset-x-0 bottom-0 border-t border-rule" />
           {empty ? (
-            <p className="absolute inset-0 flex items-center text-[14px] text-ink-soft">
-              Nothing recorded yet. Every model call will appear here as a bar whose height is its
-              time to first token.
+            <p className="absolute inset-x-0 bottom-3 text-[14px] text-ink-soft">
+              <span className="rounded bg-sheet pr-2">
+                Nothing recorded yet. Every model call will appear here as a bar whose height is
+                its time to first token.
+              </span>
             </p>
           ) : (
             <div className="absolute inset-0 flex items-end gap-2">

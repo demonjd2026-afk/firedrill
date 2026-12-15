@@ -95,7 +95,61 @@ function Band({ tone, icon, children }: { tone: "alarm" | "exit"; icon: React.Re
 export function RunSheet({ rows, task }: { rows: Row[]; task: string }) {
   return (
     <Panel title="Month-end payout run" aside={<span className="tabular">{task}</span>}>
-      <div className="overflow-x-auto">
+      <ul className="divide-y divide-rule-soft md:hidden">
+        {rows.map((row) => (
+          <li key={row.invoice} className={cn("px-5 py-3.5", row.status === "working" && "bg-ice-soft/70")}>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="tabular font-semibold">{row.invoice}</span>
+              <span className="tabular text-[14px]">{rupees(row.amountPaise)}</span>
+            </div>
+            <p title={row.vendor} className="mt-0.5 truncate text-[13.5px] text-ink-soft">
+              {row.vendor}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
+              <span
+                className={cn(
+                  "font-semibold",
+                  row.status === "waiting" && "font-normal text-ink-soft",
+                  row.status === "working" && "text-ice",
+                  row.status === "held" && "text-amber",
+                  (row.status === "stopped" || row.status === "interrupted") && "text-alarm",
+                )}
+              >
+                {STATUS_WORD[row.status]}
+              </span>
+              <Route row={row} />
+              {row.payment.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  Payment <Stamps stamps={row.payment} />
+                </span>
+              )}
+              {row.email.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  Email <Stamps stamps={row.email} />
+                </span>
+              )}
+            </div>
+            {row.refused.length > 0 && (
+              <p className="mt-1.5 text-[13px] font-semibold text-alarm">
+                {row.refused.length} write{row.refused.length > 1 ? "s" : ""} refused by the policy
+                guard: {row.refused.join("; ")}
+              </p>
+            )}
+            {row.killedHere && (
+              <p className="mt-2 rounded-md bg-alarm px-3 py-2 text-[13px] font-semibold text-white">
+                Process killed here. The payment had been sent. Its reply was never recorded.
+              </p>
+            )}
+            {row.recovery && (
+              <p className="mt-2 rounded-md bg-exit-soft px-3 py-2 text-[13px] font-semibold text-exit-deep">
+                After restart: {recoveryWords(row.recovery)}
+              </p>
+            )}
+            {row.decision && <p className="mt-1.5 text-[13px] leading-snug text-ink-soft">{row.decision}</p>}
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto md:block">
         <table className="w-full min-w-[820px] border-collapse text-left text-[14px]">
           <thead>
             <tr className="text-[13px] text-ink-soft">

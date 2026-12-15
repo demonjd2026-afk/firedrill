@@ -48,6 +48,11 @@ Every tool is a read or a write. Reads pass straight through. For each write:
 A web console runs the payout, lets you kill the agent mid-payment and shows what the
 services recorded afterwards.
 
+![The Firedrill console after a real run on Moss Inference: the process was killed just after the payment for INV-2105 was sent, restarted, and finished with nothing paid twice and 80 of 80 model calls under 200 ms](docs/console.png)
+
+The picture is a real run on Moss Inference, killed just after the payment for INV-2105
+was sent and then restarted. It has a light and a dark theme.
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt

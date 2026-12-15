@@ -140,7 +140,7 @@ def _count(root: Path, invoices: list[tuple]) -> TrialOutcome:
         paid = Counter(row["invoice"] for row in world.call("payments.list", {})["items"]
                        if row["status"] == "settled")
         duplicates = missing = 0
-        for vendor, invoice, _amount, contact, decision in invoices:
+        for _vendor, invoice, _amount, contact, decision in invoices:
             if decision == "pay":
                 notes = world.call("email.search", {"recipient": contact})["count"] - 1
                 for count in (paid[invoice], notes):  # minus last month's seeded note
