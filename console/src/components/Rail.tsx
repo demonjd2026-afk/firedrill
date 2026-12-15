@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CornerDownLeft } from "lucide-react";
 import { toast } from "sonner";
 import { post, type Ask, type Snapshot } from "../lib/api";
-import { CALL_KINDS, median, modelCalls } from "../lib/derive";
+import { CALL_KINDS, median, modelCalls, type Row } from "../lib/derive";
 import type { CallPurpose } from "../lib/api";
 import { cn, Hint, Panel } from "./ui";
 
@@ -108,9 +108,17 @@ function Figure({
   );
 }
 
-const SUGGESTIONS = ["Why was invoice INV-2109 held?", "How much was paid to Eastern Steel?"];
+/** Questions about this run's own invoices, not a fixed pair that may not exist in it. */
+function suggestions(rows: Row[]): string[] {
+  const held = rows.find((r) => r.status === "held");
+  const paid = rows.find((r) => r.status === "paid");
+  return [
+    held ? `Why was invoice ${held.invoice} held?` : "Which invoices were held, and why?",
+    paid ? `How much was paid for ${paid.invoice}?` : "Which invoices were paid?",
+  ];
+}
 
-export function AskAgent({ asks }: { asks: Ask[] }) {
+export function AskAgent({ asks, rows }: { asks: Ask[]; rows: Row[] }) {
   const [question, setQuestion] = useState("");
   const queryClient = useQueryClient();
   const ask = useMutation({
@@ -155,7 +163,7 @@ export function AskAgent({ asks }: { asks: Ask[] }) {
         </form>
         {asks.length === 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
-            {SUGGESTIONS.map((s) => (
+            {suggestions(rows).map((s) => (
               <button
                 key={s}
                 type="button"

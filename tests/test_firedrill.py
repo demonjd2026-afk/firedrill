@@ -303,3 +303,11 @@ def test_console_refuses_to_kill_or_answer_when_nothing_is_running(tmp_path):
     console = Console(tmp_path / "state")
     assert console.arm_kill()["ok"] is False
     assert console.ask("   ")["ok"] is False
+
+
+def test_each_fresh_state_folder_gets_its_own_history_index(tmp_path):
+    from firedrill.history import run_index
+    first = run_index(tmp_path / "a", "payout")
+    assert run_index(tmp_path / "a", "payout") == first        # stable for one run
+    assert run_index(tmp_path / "b", "payout") != first        # a reset is a new run
+    assert first.startswith("firedrill-payout-")

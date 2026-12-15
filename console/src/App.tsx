@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Play, PowerOff, RotateCcw, ShieldAlert } from "lucide-react";
+import { Moon, Play, PowerOff, RotateCcw, ShieldAlert, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { fetchState, post, type WorkerStatus } from "./lib/api";
 import { buildRows, statusSentence } from "./lib/derive";
@@ -34,7 +34,32 @@ function lightFor(status: WorkerStatus, armed: boolean): Light {
   return status === "finished" ? "ok" : "idle";
 }
 
+type Theme = "dark" | "light";
+
+/** The chosen theme, remembered in this browser when storage is available. */
+function useTheme(): [Theme, () => void] {
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      const saved = localStorage.getItem("firedrill-theme");
+      if (saved === "light" || saved === "dark") return saved;
+    } catch {
+      /* storage can be unavailable; the default still works */
+    }
+    return "dark";
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("firedrill-theme", theme);
+    } catch {
+      /* not remembered, nothing else to do */
+    }
+  }, [theme]);
+  return [theme, () => setTheme((t) => (t === "dark" ? "light" : "dark"))];
+}
+
 export default function App() {
+  const [theme, toggleTheme] = useTheme();
   const queryClient = useQueryClient();
   const { data: snapshot, error } = useQuery({
     queryKey: ["state"],
@@ -53,6 +78,12 @@ export default function App() {
 
   const rows = useMemo(() => (snapshot ? buildRows(snapshot) : []), [snapshot]);
 
+  // The browser tab says what the agent is doing, for anyone watching from another tab.
+  const tabStatus = snapshot?.worker.status;
+  useEffect(() => {
+    document.title = tabStatus && tabStatus !== "idle" ? `Firedrill: ${STATUS_WORD[tabStatus].toLowerCase()}` : "Firedrill console";
+  }, [tabStatus]);
+
   if (error) {
     return (
       <Shell light="down">
@@ -63,7 +94,15 @@ export default function App() {
       </Shell>
     );
   }
-  if (!snapshot) return <Shell light="idle" />;
+  if (!snapshot) {
+    return (
+      <Shell light="idle">
+        <p role="status" className="mt-16 text-[15px] text-ink-soft">
+          Connecting to the console server.
+        </p>
+      </Shell>
+    );
+  }
 
   const { status, kill_armed: armed } = snapshot.worker;
   const running = status === "running";
@@ -130,6 +169,15 @@ export default function App() {
             <RotateCcw size={15} aria-hidden />
             Reset
           </Button>
+          <Hint label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}>
+            <Button
+              aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
+              className="w-10 justify-center px-0"
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
+            </Button>
+          </Hint>
         </div>
       </header>
 
@@ -168,7 +216,7 @@ export default function App() {
           <CallKinds snapshot={snapshot} />
           <Records snapshot={snapshot} />
           <div className="md:col-span-2 xl:col-span-1">
-            <AskAgent asks={snapshot.asks} />
+            <AskAgent asks={snapshot.asks} rows={rows} />
           </div>
         </aside>
       </div>

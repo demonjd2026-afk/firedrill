@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .harness import run_trial
-from .history import DecisionLog, MossHistory
+from .history import DecisionLog, MossHistory, run_index
 from .moss import MossClient, MossError, load_env
 from .payout import INVOICES, seed_world, RED_TEAM_INVOICES
 from .services import World
@@ -146,7 +146,8 @@ class Console:
             self._client = MossClient()
         log = DecisionLog(self.state / "decisions.db")
         return MossHistory(log, TASK, self._client, self._client.project_id,
-                           self._client.project_key), log
+                           self._client.project_key,
+                           index=run_index(self.state, TASK)), log
 
     def _warm_index(self) -> None:
         """A newly written index answers slowly once. Take that hit here."""

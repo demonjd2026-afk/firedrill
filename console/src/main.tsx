@@ -15,7 +15,7 @@ createRoot(document.getElementById("root")!).render(
       <MotionConfig reducedMotion="user">
         <Tooltip.Provider delayDuration={150}>
           <App />
-          <Toaster theme="dark" position="bottom-center" />
+          <Toaster theme="system" position="bottom-center" />
         </Tooltip.Provider>
       </MotionConfig>
     </QueryClientProvider>

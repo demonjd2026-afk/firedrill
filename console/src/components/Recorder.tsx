@@ -78,19 +78,7 @@ export function Recorder({ snapshot }: { snapshot: Snapshot }) {
   return (
     <Panel
       title="Flight recorder"
-      aside={
-        <span className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
-          <Key className="bg-exit" label="Names the next tool" />
-          <Key className="bg-ice" label="Writes arguments" />
-          <Key className="bg-ink" label="Decision" />
-          <Key className="bg-exit-deep/60" label="Recovery contract" />
-          <Key className="bg-amber" label="Over 200 ms" />
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full ring-1 ring-ink-soft" />
-            Read, no model call
-          </span>
-        </span>
-      }
+      aside="every model call in order, by time to first token"
     >
       <div className="relative px-5 pb-3 pt-5">
         <div className="relative" style={{ height: HEIGHT }}>
@@ -99,6 +87,12 @@ export function Recorder({ snapshot }: { snapshot: Snapshot }) {
             style={{ bottom: (TARGET_MS / CEILING_MS) * HEIGHT }}
           >
             <span className="absolute -top-5 right-0 text-[12px] text-alarm">200 ms target</span>
+          </div>
+          <div
+            className="pointer-events-none absolute inset-x-0 border-t border-rule-soft"
+            style={{ bottom: (100 / CEILING_MS) * HEIGHT }}
+          >
+            <span className="absolute -top-5 right-0 text-[12px] text-ink-soft">100 ms</span>
           </div>
           <div className="pointer-events-none absolute inset-x-0 bottom-0 border-t border-rule" />
           {empty ? (
@@ -131,12 +125,36 @@ export function Recorder({ snapshot }: { snapshot: Snapshot }) {
                 style={{ flexGrow: Math.max(group.items.length, 1) }}
                 className="tabular min-w-0 basis-0 truncate border-t border-rule-soft pt-1 text-[11.5px] text-ink-soft"
               >
-                {group.invoice.replace("INV-", "")}
+                <span className="hidden md:inline">{group.invoice.replace("INV-", "")}</span>
+                <span className="md:hidden">{group.invoice.slice(-2)}</span>
               </div>
             ))}
             {room > 0 && <div style={{ flexGrow: room }} className="basis-0" />}
           </div>
         )}
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-rule-soft pt-3 text-[12.5px] text-ink-soft">
+          <Key className="bg-exit" label="Names the next tool" />
+          <Key className="bg-ice" label="Writes arguments" />
+          <Key className="bg-ink" label="Decision" />
+          <Key className="bg-exit-deep/60" label="Recovery contract" />
+          <Key className="bg-amber" label="Over 200 ms" />
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full ring-1 ring-ink-soft" />
+            Read, no model call
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rotate-45 bg-alarm" />
+            Write refused
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-0.5 rounded-full bg-alarm" />
+            Killed
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-0.5 rounded-full bg-exit" />
+            Recovered
+          </span>
+        </div>
       </div>
     </Panel>
   );

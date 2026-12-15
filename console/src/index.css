@@ -25,6 +25,38 @@
   --color-ice-soft: #12283f;
 }
 
+/* Day shift: the same signals on paper-white surfaces. */
+[data-theme="light"] {
+  --color-paper: #f2f5f3;
+  --color-sheet: #ffffff;
+  --color-raised: #eaf0ec;
+  --color-ink: #0f1a2b;
+  --color-ink-soft: #55627a;
+  --color-rule: #d3dae5;
+  --color-rule-soft: #e6eaf1;
+  --color-exit: #0b8a55;
+  --color-exit-deep: #06603a;
+  --color-exit-soft: #dff3e8;
+  --color-alarm: #d23a22;
+  --color-alarm-soft: #fde8e3;
+  --color-amber: #a86a00;
+  --color-amber-soft: #fbefd6;
+  --color-ice: #1b6fc2;
+  --color-ice-soft: #e1eefb;
+  color-scheme: light;
+}
+
+[data-theme="light"] .panel {
+  background: var(--color-sheet);
+  box-shadow: 0 1px 0 rgb(15 26 43 / 0.03), 0 18px 40px -30px rgb(15 26 43 / 0.35);
+}
+
+[data-theme="light"] .grid-floor {
+  background-image:
+    linear-gradient(to right, rgb(15 26 43 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(15 26 43 / 0.05) 1px, transparent 1px);
+}
+
 html {
   background: var(--color-paper);
   color: var(--color-ink);

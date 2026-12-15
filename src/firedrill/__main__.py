@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .agent import COMPROMISED_INSTRUCTIONS, Agent, crash_hook_from_env
 from .gate import Gate, recover
-from .history import DecisionLog, MossHistory
+from .history import DecisionLog, MossHistory, run_index
 from .hotpath import HotPath
 from .ledger import Ledger
 from .model_provider import ModelContractProvider
@@ -72,7 +72,8 @@ def cmd_run(args) -> None:
     client = MossClient()
     world, ledger = World(state / "services"), Ledger(state / "ledger.db")
     log = DecisionLog(state / "decisions.db")
-    history = MossHistory(log, args.task, client, client.project_id, client.project_key)
+    history = MossHistory(log, args.task, client, client.project_id, client.project_key,
+                          index=run_index(state, args.task))
     record("run_started", pid=os.getpid())
 
     resolved = recover(world, ledger)
@@ -180,7 +181,8 @@ def cmd_ask(args) -> None:
     state = _state(args)
     client = MossClient()
     log = DecisionLog(state / "decisions.db")
-    history = MossHistory(log, args.task, client, client.project_id, client.project_key)
+    history = MossHistory(log, args.task, client, client.project_id, client.project_key,
+                          index=run_index(state, args.task))
     history.sync()
     client.respond("Reply with the single word: ready", max_output_tokens=5)  # warm up
     if not args.cold:

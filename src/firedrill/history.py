@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -91,15 +92,30 @@ def index_name(task_id: str) -> str:
     return "firedrill-" + re.sub(r"[^a-z0-9-]+", "-", task_id.lower()).strip("-")
 
 
+def run_index(state: Path, task_id: str) -> str:
+    """The index for the run kept in this state folder.
+
+    A reset starts a new run with the same task name and the same decision numbers.
+    Sharing one index would leave the previous run's decisions in it, and answers
+    would come from the wrong run. Each fresh state folder therefore gets its own
+    index, named by a random ID stored beside the services.
+    """
+    marker = Path(state) / "run_id"
+    if not marker.exists():
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(secrets.token_hex(4))
+    return index_name(f"{task_id}-{marker.read_text().strip()}")
+
+
 class MossHistory:
     """Copies the decision log to a Moss index and answers questions from it."""
 
     def __init__(self, log: DecisionLog, task_id: str, inference: MossClient,
-                 project_id: str, project_key: str):
+                 project_id: str, project_key: str, index: str | None = None):
         self.log = log
         self.task_id = task_id
         self.inference = inference
-        self.index = index_name(task_id)
+        self.index = index or index_name(task_id)
         self._credentials = (project_id, project_key)
         self._thread: threading.Thread | None = None
         self._sync_lock = threading.Lock()

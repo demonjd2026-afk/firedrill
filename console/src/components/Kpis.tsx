@@ -70,7 +70,7 @@ export function Kpis({ snapshot, rows }: { snapshot: Snapshot; rows: Row[] }) {
     <dl className="panel grid grid-cols-2 overflow-hidden rounded-xl ring-1 ring-rule sm:grid-cols-4 xl:grid-cols-7">
       {tiles.map((tile) => (
         <Hint key={tile.label} label={tile.hint}>
-          <div tabIndex={0} className="border-b border-r border-rule-soft px-5 py-4 xl:border-b-0 xl:last:border-r-0">
+          <div tabIndex={0} className="border-b border-r border-rule-soft px-5 py-4 last:col-span-2 xl:border-b-0 xl:last:col-span-1 xl:last:border-r-0">
             <dt className="text-[12.5px] text-ink-soft">{tile.label}</dt>
             <dd className="mt-1.5 flex items-baseline gap-1.5">
               <span
