@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
-![Tests](https://img.shields.io/badge/tests-22%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-33%20passing-brightgreen.svg)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
@@ -22,7 +22,7 @@ Team: Clean Getaway.
 Every tool is a read or a write. Reads pass straight through. For each write:
 
 1. **Effect ID.** The runtime derives an ID from the task and the tool's business key
-   (for a payment: vendor and invoice). Rewording other arguments cannot change it. The ID
+   (for a payment: the invoice). Rewording other arguments cannot change it. The ID
    is embedded in the action itself, for example as the payment reference.
 2. **Recovery contract.** The model returns strict JSON: a *probe* (a read-only call that
    is true only if this effect landed) and an *inverse* (the call that undoes it, or none).
@@ -134,6 +134,14 @@ tool sequence for most invoices, so the harness stops asking for it:
 
 `python -m firedrill run --no-hotpath` runs native tool calling only, for comparison.
 
+Edge cases covered by tests (`tests/test_hotpath.py`, with a scripted stand-in for the
+model): a kill at each of the three crash points on every one of the 17 writes of a
+hot-path run (51 runs, each ending in the same state as an uninterrupted run); streamed
+arguments that are not valid for the tool (native tool calling takes over); a damaged
+compiled-path file (the run starts cold); the model naming a tool as `payments.pay`
+instead of `payments_pay`; and a reused contract that fails the drill (the model is asked
+for a new one).
+
 ## Measured on Moss Inference
 
 All figures are from single runs on 14 December 2026, from a Linux VM on a laptop in India
@@ -199,8 +207,9 @@ from the response cache. Two runs of the script gave:
 | Payments match the policy | yes | yes |
 
 (The timing row is the first run; the second gave p50 175 / p90 435 / max 556 against
-p50 88 / p90 98 / max 106.) Both modes ended with the same payments, emails and calendar
-events. Of the 20 invoices on the hot path, 14 ran compiled, 2 were worked out step by
+p50 88 / p90 98 / max 106.) A third run later the same day gave 89 of 130 against 107 of 107
+(hot path p50 86 ms, max 113 ms). In all three, both modes ended with the same payments,
+emails and calendar events. Of the 20 invoices on the hot path, 14 ran compiled, 2 were worked out step by
 step, and 4 fell back: one because two possible sources for the amount disagreed, two
 because the model chose to hold, one because the purchase order was missing. 32 of 35
 contracts were reused shapes; each was drilled again.
@@ -312,13 +321,17 @@ path with guards and a fallback to the model is published work:
 [Skill-Cache](https://arxiv.org/pdf/2611.10022),
 [Skills Should Form Habits](https://arxiv.org/pdf/2609.25299),
 [Agentic Plan Caching](https://arxiv.org/abs/2506.14852) and
-[AgentJIT](https://github.com/eminsk/agentjit); predicting the next action ahead of the
-model is [Speculative Actions](https://arxiv.org/pdf/2510.04371). Firedrill's version
-differs in three details, not found in that work as reviewed: the guard before each write
-is the model naming its next tool in streamed text, so the model still makes every write
-decision at first-token speed; an argument with more than one possible source keeps all of
-them and falls back when they disagree; and every compiled write still passes the drill
-and the ledger, which is what makes a fallback or a crash on the fast path safe to repeat.
+[AgentJIT](https://github.com/eminsk/agentjit). A hackathon project,
+[JITAgent](https://cerebralvalley.ai/e/mongodb-nyc-hackathon/hackathon/gallery/82),
+describes handing a failed fast path back to the model with a record of what already ran.
+Predicting the next action ahead of the model is
+[Speculative Actions](https://arxiv.org/pdf/2510.04371), and predicting the next step's
+tool names to audit an action is [ActGuard](https://arxiv.org/pdf/2609.14987) (there for
+prompt-injection defence). Firedrill's hot path is a combination of these ideas fitted to
+one constraint, a provider that streams text but not tool calls. Two details were not found
+in that work as reviewed: an argument with more than one possible source keeps all of them
+and falls back when they disagree, and every compiled write still passes the pre-commit
+drill and the ledger.
 
 ## License
 

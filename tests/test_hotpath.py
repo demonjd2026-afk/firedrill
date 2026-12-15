@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from firedrill import Gate, Ledger, World
+from firedrill import Gate, Ledger, SimulatedCrash, World, recover
 from firedrill.agent import Agent
 from firedrill.history import DecisionLog
 from firedrill.hotpath import HotPath, compile_traces
@@ -82,18 +82,39 @@ class PolicyClient:
         return f"Paid {invoice}."
 
 
-def run(tmp_path, name, hot):
+def run(tmp_path, name, hot, crash=None, client_type=None, provider=reference_provider):
+    """Run the payout. crash=(point, n) kills the run at the n-th time the gate reaches
+    that point; a second agent then recovers and finishes, as a restarted process would."""
     world = World(tmp_path / name / "services")
     world.services["erp"].seed(
         [(inv, vendor, billed, "PO-" + inv, f"ap@{inv.lower()}.example")
          for inv, vendor, billed, _ in ROWS],
         [("PO-" + inv, vendor, approved) for inv, vendor, _, approved in ROWS
          if approved is not None])
-    ledger, log = Ledger(tmp_path / name / "ledger.db"), DecisionLog(tmp_path / name / "d.db")
-    client = PolicyClient()
-    hotpath = HotPath(tmp_path / name / "hot.json") if hot else None
-    agent = Agent(TASK, client, Gate(world, ledger, reference_provider), log, hotpath=hotpath)
-    results = agent.run()
+    ledger_path, log = tmp_path / name / "ledger.db", DecisionLog(tmp_path / name / "d.db")
+    client = (client_type or PolicyClient)()
+    store = tmp_path / name / "hot.json"
+    seen = {"n": 0}
+
+    def hook(point, _effect_id):
+        if crash and point == crash[0]:
+            seen["n"] += 1
+            if seen["n"] == crash[1]:
+                raise SimulatedCrash()
+
+    ledger = Ledger(ledger_path)
+    hotpath = HotPath(store) if hot else None
+    agent = Agent(TASK, client, Gate(world, ledger, provider, crash_hook=hook), log,
+                  hotpath=hotpath)
+    try:
+        results = agent.run()
+    except SimulatedCrash:
+        ledger.close()
+        ledger = Ledger(ledger_path)
+        recover(world, ledger)
+        hotpath = HotPath(store) if hot else None
+        agent = Agent(TASK, client, Gate(world, ledger, provider), log, hotpath=hotpath)
+        results = agent.run()
     state = {
         "payments": sorted((p["invoice"], p["vendor"], p["amount_paise"])
                            for p in world.call("payments.find", {})["items"]),
@@ -140,3 +161,86 @@ def test_runs_with_different_tool_sequences_do_not_compile_together():
     a = {"unit": "A", "steps": [{"tool": "x", "args": {"k": "A"}, "output": {}}]}
     b = {"unit": "B", "steps": [{"tool": "x", "args": {"k": 7}, "output": {}}]}
     assert compile_traces([a, b]) is None
+
+
+# --- edge cases ------------------------------------------------------------
+
+@pytest.mark.parametrize("point", ["before_dispatch", "after_dispatch", "after_confirm"])
+def test_a_kill_at_any_write_on_the_hot_path_loses_and_repeats_nothing(tmp_path, point):
+    _, expected, _, _ = run(tmp_path, "plain", hot=False)
+    writes = len(expected["payments"]) + len(expected["emails"]) + len(expected["events"])
+    for n in range(1, writes + 1):
+        _, state, _, _ = run(tmp_path, f"{point}-{n}", hot=True, crash=(point, n))
+        assert state == expected, f"kill at {point}, write {n}"
+
+
+class BadJsonClient(PolicyClient):
+    """Writes streamed arguments that are not valid for the tool."""
+
+    def respond(self, conversation, tools=None, **kw):
+        last = conversation[-1].get("content", "") if "role" in conversation[-1] else ""
+        if tools is None and "as one JSON object" in last:
+            self.text_turns += 1
+            return Reply('{"invoice": 7, "oops": true', 1.0, 2.0, "fake")
+        return super().respond(conversation, tools=tools, **kw)
+
+
+def test_unusable_streamed_arguments_fall_back_to_native_tool_calling(tmp_path):
+    _, expected, _, _ = run(tmp_path, "plain", hot=False)
+    _, state, client, _ = run(tmp_path, "bad", hot=True, client_type=BadJsonClient)
+    assert state == expected
+    assert client.tool_turns > 0
+
+
+def test_a_damaged_hot_path_store_only_costs_speed(tmp_path):
+    store = tmp_path / "hot.json"
+    store.write_text('{"erp_get_invoice|payments_pay": [{"unit": "A", "steps"')
+    assert HotPath(store).programs == {}
+    store.write_text('[1, 2, 3]')
+    assert HotPath(store).programs == {}
+
+
+def test_the_guard_accepts_the_dotted_tool_name(tmp_path):
+    class Dotted(PolicyClient):
+        def respond(self, conversation, tools=None, **kw):
+            reply = super().respond(conversation, tools=tools, **kw)
+            last = conversation[-1].get("content", "") if "role" in conversation[-1] else ""
+            if tools is None and "name of the tool" in last and "_" in reply.text:
+                reply.text = "`" + reply.text.replace("_", ".", 1) + "`."
+            return reply
+
+    _, expected, _, _ = run(tmp_path, "plain", hot=False)
+    results, state, client, _ = run(tmp_path, "dotted", hot=True, client_type=Dotted)
+    assert state == expected and client.tool_turns == 0
+    assert [r.mode for r in results].count("compiled") >= 4
+
+
+def test_a_reused_contract_that_fails_the_drill_is_written_again(tmp_path):
+    """The first payment contract names the invoice literally. Reused for the next
+    invoice it is filled with that invoice's values; if it still failed the drill, the
+    provider would be asked again rather than the write being sent or dropped."""
+    from firedrill.contract import WRITE_TOOLS
+    from firedrill.model_provider import ModelContractProvider, _fill, _shape
+
+    spec = WRITE_TOOLS["payments.pay"]
+    first = {"probe": {"tool": "payments.find", "args": {"reference": "fx_a", "invoice": "INV-1"}},
+             "inverse": {"tool": "payments.reverse", "args": {"reference": "fx_a"}}, "note": ""}
+    shape = _shape(first, {"invoice": "INV-1", "reference": "fx_a", "amount_paise": 5}, "fx_a")
+    assert shape["probe"]["args"] == {"reference": "$effect_id", "invoice": {"$arg": "invoice"}}
+    filled = _fill(shape, {"invoice": "INV-2", "reference": "fx_b"}, "fx_b")
+    assert filled["probe"]["args"]["invoice"] == "INV-2"
+
+    class Counting:
+        calls = 0
+
+        def respond(self, prompt, **_):
+            Counting.calls += 1
+            return Reply('{"probe": {"tool": "payments.find", "args": [{"name": "reference", '
+                         '"value": "$effect_id"}]}, "inverse": null, "note": ""}', 1.0, 2.0, "f")
+
+    provider = ModelContractProvider(Counting(), reuse=True)
+    provider(spec, {"invoice": "INV-1", "reference": "fx_a"}, "fx_a", None, 1)
+    provider(spec, {"invoice": "INV-2", "reference": "fx_b"}, "fx_b", None, 1)
+    assert Counting.calls == 1 and provider.reused == 1
+    provider(spec, {"invoice": "INV-2", "reference": "fx_b"}, "fx_b", "probe misses", 2)
+    assert Counting.calls == 2          # drill feedback discards the shape and asks again

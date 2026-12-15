@@ -229,7 +229,11 @@ class Agent:
             self._aside(conversation, GUARD_PROMPT.format(names=", ".join(TOOL_NAMES))),
             result, "guard", 12, instructions=self._with_tools())
         words = reply.text.strip().strip("`\"'.() ").split()
-        return words[0].strip("`\"'.(),") if words else ""
+        if not words:
+            return ""
+        name = words[0].strip("`\"'.(),")
+        # "payments.pay" is the same tool as "payments_pay"
+        return name.replace(".", "_") if name.replace(".", "_") in TOOL_NAMES else name
 
     def write_argument(self, conversation: list[dict], result: InvoiceResult, tool: str,
                        arg: str, examples: list[str]) -> str:

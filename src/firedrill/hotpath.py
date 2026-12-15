@@ -31,6 +31,7 @@ the guard is the model naming its next write, and no write skips the drill.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -186,8 +187,13 @@ class HotPath:
         self.programs: dict[tuple[str, ...], Program] = {}
         self.stats = HotPathStats()
         if self.store and self.store.exists():
-            self.traces = json.loads(self.store.read_text())
-            self._compile_all()
+            try:
+                loaded = json.loads(self.store.read_text())
+                self.traces = loaded if isinstance(loaded, dict) else {}
+                self._compile_all()
+            except (ValueError, KeyError, TypeError, IndexError):
+                # An unreadable store only costs speed: start with nothing compiled.
+                self.traces, self.programs = {}, {}
 
     # -- learning ------------------------------------------------------------
 
@@ -201,7 +207,10 @@ class HotPath:
             return False
         runs.append({"unit": unit, "steps": steps})
         if self.store:
-            self.store.write_text(json.dumps(self.traces))
+            # Write beside the store, then swap: a kill mid-write leaves the old file.
+            scratch = self.store.with_suffix(".tmp")
+            scratch.write_text(json.dumps(self.traces))
+            os.replace(scratch, self.store)
         self._compile_all()
         return len(runs) >= MIN_TRACES
 
