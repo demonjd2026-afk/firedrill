@@ -137,6 +137,25 @@ restarted run:
 | Time to a complete contract | p50 549 ms, p90 794 ms |
 | Drill on the twin | p50 30 ms |
 
+**Correction, 15 December 2026.** A fresh run from macOS the next day was slower, and
+explained why:
+
+| Kind of model call | Time to first token |
+| --- | --- |
+| Recovery contracts (streamed JSON), 22 calls | p50 90 ms, p90 94 ms |
+| Final decision sentence per invoice (streamed text), 11 calls | p50 89 ms, p90 94 ms |
+| Agent turns that end in a tool call, 51 calls | p50 between 185 and 469 ms depending on the call |
+| All 84 calls together | p50 185 ms, 50 under 200 ms, maximum 3,879 ms |
+
+- Moss Inference returned every tool call whole instead of streaming it. In direct tests
+  nothing arrived until the call was complete, 400 to 550 ms for a payment call. For those
+  turns "time to first token" is really the time to the complete call.
+- An identical request repeated a few seconds later came back complete in about 40 ms,
+  which points to a response cache. The 14 December agent runs repeated identical requests
+  across runs, so their agent-turn figures probably benefited from it. Read the 147 ms
+  median above as a best case, not as typical.
+- Streamed text and the streamed contracts were consistently fast on both days.
+
 Things the numbers above do not show:
 
 - The first grounded call against a newly written index took about 3.5 s. Later calls
