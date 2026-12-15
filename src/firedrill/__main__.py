@@ -112,11 +112,15 @@ def cmd_run(args) -> None:
         record(kind, **data)
 
     def after_invoice(_result) -> None:
-        history.sync_in_background()
+        # The copy to the Moss index waits for the end of the run. Started here, in a
+        # background thread, it loaded the embedding model while a model call was in
+        # flight and added about two seconds to that call's measured first token.
+        pass
 
     hotpath = HotPath(state / "hotpath.json") if hot else None
     agent = Agent(args.task, client, gate, log, args.model, listener=show,
                   hotpath=hotpath, nonce=nonce)
+    history.preload()
     client.respond("Reply with the single word: ready", max_output_tokens=5)  # warm up
     client.calls.clear()
     results = agent.run(on_invoice_done=after_invoice, limit=args.limit)

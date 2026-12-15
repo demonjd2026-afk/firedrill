@@ -218,8 +218,10 @@ Things the 14 December numbers do not show:
 
 - The first grounded call against a newly written index took about 3.5 s. Later calls
   were fast. The console will need to warm the index before a question is asked.
-- Writing decisions to a Moss index took 4 to 5 s per call, so it runs in the background.
-  Decisions not yet in the index are passed to the model directly.
+- Writing decisions to a Moss index took 4 to 5 s per call. It first ran in a background
+  thread during the run, where loading the embedding model stalled one model call for
+  about two seconds. It now runs once, after the run's last model call. Decisions not yet
+  in the index are passed to the model directly.
 - One of the 67 calls took 1.9 s to its first token.
 - The contract prompt tells the model that an effect ID is embedded in the write, which
   makes the email contract easier than it would be unprompted.

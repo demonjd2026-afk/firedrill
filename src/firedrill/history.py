@@ -108,6 +108,15 @@ class MossHistory:
 
     # -- copying to the index ----------------------------------------------
 
+    def preload(self) -> None:
+        """Import the Moss SDK now. Its first import takes a couple of seconds and
+        holds the interpreter; done lazily in the background thread, it stalled
+        whichever model call was in flight and inflated that call's measured time."""
+        try:
+            import moss  # noqa: F401
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+
     def sync(self) -> int:
         """Copy unsynced decisions to the index. Returns how many were copied."""
         with self._sync_lock:
