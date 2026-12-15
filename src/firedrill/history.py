@@ -12,6 +12,7 @@ the newest decisions: any not yet in the index are added to the prompt.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import json
 import os
 import re
@@ -232,6 +233,12 @@ class MossHistory:
         # The index returns only its closest few documents, which is not enough for
         # "which" and "how many" questions. One line per decision covers those.
         if everything:
+            # Counted here, not by the model: asked to count twelve lines, it has
+            # answered "twelve paid" when eleven were paid and one was held.
+            kinds = Counter(d["decision"].split(" ", 1)[0] for d in everything)
+            tally = ", ".join(f"{n} {word.lower()}" for word, n in kinds.most_common())
+            context += (f"\n\nTotals for this run, already counted: {len(everything)} "
+                        f"invoices handled ({tally}). Use these numbers; do not recount.")
             context += "\n\nEvery decision in this run, one line each:\n" + "\n".join(
                 d["decision"].split(". ")[0][:140] for d in everything[:60])
         if fresh:

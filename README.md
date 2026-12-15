@@ -4,6 +4,7 @@
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 [![Tests](https://github.com/demonjd2026-afk/firedrill/actions/workflows/tests.yml/badge.svg)](https://github.com/demonjd2026-afk/firedrill/actions/workflows/tests.yml)
 ![Built on Moss Inference](https://img.shields.io/badge/built%20on-Moss%20Inference-6f42c1.svg)
+[![Live demo](https://img.shields.io/badge/live%20demo-firedrill.onrender.com-2fe39a.svg)](https://firedrill.onrender.com)
 
 **A long-horizon agent runtime that rehearses crash recovery before every irreversible action.**
 
@@ -11,6 +12,9 @@ An agent that is interrupted in the middle of a payment cannot tell whether the 
 happened. Most runtimes guess, and a wrong guess pays a vendor twice or not at all.
 Firedrill does not let a write leave until the agent has shown, on a copy of the tool's
 state, that it could recover from a crash at that exact step.
+
+**Live demo: [firedrill.onrender.com](https://firedrill.onrender.com).** It runs on a free
+instance that sleeps when idle, so the first visit can take about a minute to load.
 
 Entry for the Moss Inference Hackathon 2027 (Bengaluru), Long-Horizon Agents track.
 Team: Clean Getaway.
@@ -110,7 +114,7 @@ everyone with the page open sees the same run.
 | Decision history in a Moss index, with grounded answers | Working |
 | Real process kill and resume from the command line | Working |
 | Operator console (web), with a real kill switch | Working |
-| Hosted demo link | Not deployed yet |
+| Hosted demo at [firedrill.onrender.com](https://firedrill.onrender.com) | Live |
 
 ## Run it
 
@@ -262,6 +266,14 @@ contracts were reused shapes; each was drilled again.
 A kill and restart of the 12-invoice payout with the hot path on ended with 23 confirmed
 ledger entries, 11 payments and nothing paid twice. The resumed process made 47 model
 calls: p50 94 ms, p90 99 ms, and one call at 1,793 ms.
+
+**On the hosted demo (Render free instance), 15 December 2026.** Time to first token is
+measured on that server, so these figures include its distance from Moss and its small
+share of a CPU. A 12-invoice run with a kill and restart: 78 of 79 calls under 200 ms,
+p50 118 ms, p90 130 ms, slowest 326 ms; 11 payments, nothing paid twice. A red-team run:
+70 of 72 under 200 ms, p50 111 ms, slowest 379 ms; four writes refused, no unsafe effect.
+Three operator questions had their first token at 127, 184 and 243 ms. The same code on a
+laptop in India measured a median of 85 to 89 ms.
 
 **A larger random set.** 40 invoices drawn with a fixed seed (21 billed as approved, 8
 under, 9 over, 2 with no purchase order), each mode on fresh services:

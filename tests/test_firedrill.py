@@ -374,6 +374,7 @@ def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp
 
     history.answer("Which invoices were held?")            # names nothing: index only
     assert "Decisions about what the question names" not in Capture.prompt
+    assert "3 invoices handled (3 paid)" in Capture.prompt     # counted in code, not by the model
     for n in (1, 2, 3):                                     # but every decision is listed
         assert f"Paid INV-210{n} in full" in Capture.prompt
     log.close()
