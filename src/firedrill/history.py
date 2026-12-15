@@ -88,6 +88,15 @@ def as_document(decision: dict) -> str:
     return "\n".join(lines)
 
 
+def _names(question: str, decision: dict) -> bool:
+    """True if the question mentions this decision's invoice or its vendor by name."""
+    asked = question.lower()
+    if decision["subject"].lower() in asked:
+        return True
+    vendors = re.findall(r'"vendor": "([^"]+)"', as_document(decision))
+    return any(len(v) > 3 and v.lower() in asked for v in vendors)
+
+
 def index_name(task_id: str) -> str:
     return "firedrill-" + re.sub(r"[^a-z0-9-]+", "-", task_id.lower()).strip("-")
 
@@ -200,8 +209,21 @@ class MossHistory:
     def answer(self, question: str) -> Reply:
         """Answer from the Moss index, plus any decisions not yet copied to it."""
         fresh = self.log.unsynced(self.task_id)
-        any_synced = len(fresh) < len(self.log.all(self.task_id))
+        everything = self.log.all(self.task_id)
+        any_synced = len(fresh) < len(everything)
         prompt = question
+        # The index finds decisions by meaning, and one invoice's decision reads much
+        # like another's. A question that names an invoice or a vendor is also matched
+        # by that name against the decision log, so the right record is always in view.
+        named = [d for d in everything if d not in fresh and _names(question, d)][:4]
+        if named:
+            prompt += "\n\nDecisions about what the question names:\n" + "\n\n".join(
+                as_document(d) for d in named)
+        # The index returns only its closest few documents, which is not enough for
+        # "which" and "how many" questions. One line per decision covers those.
+        if everything:
+            prompt += "\n\nEvery decision in this run, one line each:\n" + "\n".join(
+                d["decision"].split(". ")[0][:140] for d in everything[:60])
         if fresh:
             prompt += "\n\nMost recent decisions, not yet in the index:\n" + "\n\n".join(
                 as_document(d) for d in fresh)

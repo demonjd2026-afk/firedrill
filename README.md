@@ -71,7 +71,10 @@ PYTHONPATH=src python -m firedrill.server      # http://localhost:8787
   time to first token, against the 200 ms line), a ring per read made with no model
   call, and marks where the process was killed, recovered, or had a write refused.
 - **Ask the agent why.** Answers come from the decision history in a Moss index, with the
-  measured time to first token shown beside each one.
+  measured time to first token shown beside each one. The index finds decisions by
+  meaning, and one invoice's decision reads much like another's, so a question that names
+  an invoice or a vendor is also matched by that name against the decision log, and every
+  answer sees a one-line roster of all decisions for "which" and "how many" questions.
 
 The console is React 19 with TypeScript, Vite, Tailwind CSS 4, Radix UI, Motion and
 TanStack Query. The built files are committed under `src/firedrill/web`, so the server needs

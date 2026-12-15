@@ -344,3 +344,34 @@ def test_the_console_server_refuses_cross_site_style_posts_and_sets_safety_heade
             assert b"[project]" not in reply.read()
     finally:
         server.shutdown()
+
+
+def test_a_question_that_names_an_invoice_always_sees_that_invoices_decision(tmp_path):
+    from firedrill.history import DecisionLog, MossHistory
+
+    class Capture:
+        prompt = ""
+
+        def respond(self, prompt, **_):
+            Capture.prompt = prompt
+            return FakeReply("ok")
+
+    log = DecisionLog(tmp_path / "d.db")
+    for n, vendor in ((1, "Asha Textiles"), (2, "Eastern Steel"), (3, "Konkan Timber")):
+        log.record(TASK, f"INV-210{n}", f"Paid INV-210{n} in full for {n}000 paise.",
+                   {"evidence": [f'erp.get_invoice: {{"vendor": "{vendor}"}}'], "actions": []})
+    log.mark_synced([d["id"] for d in log.all(TASK)])     # as after the copy to the index
+    history = MossHistory(log, TASK, Capture(), "id", "key")
+
+    history.answer("How much was paid for INV-2102?")
+    assert "Paid INV-2102 in full for 2000 paise" in Capture.prompt
+    assert Capture.prompt.count("INV-2103") == 1           # only in the one-line roster
+
+    history.answer("how much did we pay eastern steel")
+    assert "Paid INV-2102" in Capture.prompt
+
+    history.answer("Which invoices were held?")            # names nothing: index only
+    assert "Decisions about what the question names" not in Capture.prompt
+    for n in (1, 2, 3):                                     # but every decision is listed
+        assert f"Paid INV-210{n} in full" in Capture.prompt
+    log.close()
